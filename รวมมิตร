@@ -1,0 +1,1458 @@
+local _version = "1.6.66"
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/download/" .. _version .. "/main.lua"))()
+
+--// ==========================================
+--// ตัวแปรพื้นฐาน
+--// ==========================================
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local SoundService = game:GetService("SoundService")
+
+local LocalPlayer = Players.LocalPlayer
+local UI_NAME = "PrivateRadarUI_Mobile"
+local TWO_PI = math.pi * 2
+
+local OldUI = LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(UI_NAME)
+if OldUI then OldUI:Destroy() end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = UI_NAME
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+--// ==========================================
+--// จอเรดาร์
+--// ==========================================
+local RadarScreen = Instance.new("Frame")
+RadarScreen.Name = "RadarScreen"
+RadarScreen.Size = UDim2.fromOffset(180, 180)
+RadarScreen.Position = UDim2.fromOffset(350, 100)
+RadarScreen.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+RadarScreen.BackgroundTransparency = 0.8
+RadarScreen.Visible = false
+RadarScreen.Active = true
+RadarScreen.ZIndex = 10
+RadarScreen.Parent = ScreenGui
+Instance.new("UICorner", RadarScreen).CornerRadius = UDim.new(1, 0)
+local RadarStroke = Instance.new("UIStroke", RadarScreen)
+RadarStroke.Thickness = 2
+RadarStroke.Color = Color3.fromRGB(150, 150, 150)
+RadarStroke.Transparency = 0.5
+
+local CrossH = Instance.new("Frame", RadarScreen)
+CrossH.AnchorPoint = Vector2.new(0.5, 0.5)
+CrossH.Position = UDim2.fromScale(0.5, 0.5)
+CrossH.Size = UDim2.new(1, 0, 0, 1)
+CrossH.BorderSizePixel = 0
+CrossH.BackgroundColor3 = Color3.fromRGB(0, 200, 60)
+CrossH.BackgroundTransparency = 0.5
+CrossH.ZIndex = 11
+CrossH.Visible = false
+
+local CrossV = Instance.new("Frame", RadarScreen)
+CrossV.AnchorPoint = Vector2.new(0.5, 0.5)
+CrossV.Position = UDim2.fromScale(0.5, 0.5)
+CrossV.Size = UDim2.new(0, 1, 1, 0)
+CrossV.BorderSizePixel = 0
+CrossV.BackgroundColor3 = Color3.fromRGB(0, 200, 60)
+CrossV.BackgroundTransparency = 0.5
+CrossV.ZIndex = 11
+CrossV.Visible = false
+
+local CenterDot = Instance.new("Frame", RadarScreen)
+CenterDot.Size = UDim2.fromOffset(6, 6)
+CenterDot.AnchorPoint = Vector2.new(0.5, 0.5)
+CenterDot.Position = UDim2.fromScale(0.5, 0.5)
+CenterDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+CenterDot.ZIndex = 14
+Instance.new("UICorner", CenterDot).CornerRadius = UDim.new(1, 0)
+
+local ForwardMarker = Instance.new("Frame", RadarScreen)
+ForwardMarker.Size = UDim2.fromOffset(4, 10)
+ForwardMarker.AnchorPoint = Vector2.new(0.5, 0.5)
+ForwardMarker.Position = UDim2.new(0.5, 0, 0.5, -85)
+ForwardMarker.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+ForwardMarker.BackgroundTransparency = 0.3
+ForwardMarker.ZIndex = 14
+
+local ringFractions = {0.25, 0.5, 0.75}
+local rings = {}
+for _, p in ipairs(ringFractions) do
+    local ring = Instance.new("Frame", RadarScreen)
+    ring.AnchorPoint = Vector2.new(0.5, 0.5)
+    ring.Position = UDim2.fromScale(0.5, 0.5)
+    ring.Size = UDim2.fromScale(p, p)
+    ring.BackgroundTransparency = 1
+    ring.ZIndex = 12
+    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+    local rs = Instance.new("UIStroke", ring)
+    rs.Thickness = 1
+    rs.Color = Color3.fromRGB(170, 170, 170)
+    rs.Transparency = 0.6
+
+    local lbl = Instance.new("TextLabel", ring)
+    lbl.Size = UDim2.fromOffset(44, 10)
+    lbl.AnchorPoint = Vector2.new(0.5, 0)
+    lbl.Position = UDim2.new(0.5, 0, 0, 1)
+    lbl.BackgroundTransparency = 1
+    lbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+    lbl.TextTransparency = 0.3
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 8
+    lbl.ZIndex = 12
+    lbl.Text = ""
+
+    table.insert(rings, {frame = ring, label = lbl, stroke = rs, fraction = p})
+end
+
+local SWEEP_TRAIL = 12
+local SWEEP_STEP  = 3
+local sweepLines = {}
+for i = 1, SWEEP_TRAIL do
+    local holder = Instance.new("Frame", RadarScreen)
+    holder.AnchorPoint = Vector2.new(0.5, 0.5)
+    holder.Position = UDim2.fromScale(0.5, 0.5)
+    holder.Size = UDim2.new(0, 2, 1, 0)
+    holder.BackgroundTransparency = 1
+    holder.ZIndex = 13
+    holder.Visible = false
+
+    local line = Instance.new("Frame", holder)
+    line.Size = UDim2.fromScale(1, 0.5)
+    line.BorderSizePixel = 0
+    line.BackgroundColor3 = Color3.fromRGB(80, 255, 120)
+    line.BackgroundTransparency = math.clamp(0.1 + (i - 1) * 0.08, 0, 0.95)
+    line.ZIndex = 13
+
+    sweepLines[i] = holder
+end
+
+--// กล่องแจ้งเตือน
+local AlertLabel = Instance.new("TextLabel", ScreenGui)
+AlertLabel.Size = UDim2.fromOffset(260, 35)
+AlertLabel.AnchorPoint = Vector2.new(0.5, 0)
+AlertLabel.Position = UDim2.new(0.5, 0, 0, 50)
+AlertLabel.BackgroundColor3 = Color3.fromRGB(200, 0, 0)
+AlertLabel.BackgroundTransparency = 0.2
+AlertLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+AlertLabel.Font = Enum.Font.GothamBold
+AlertLabel.TextSize = 13
+AlertLabel.Text = ""
+AlertLabel.Visible = false
+AlertLabel.ZIndex = 20
+Instance.new("UICorner", AlertLabel).CornerRadius = UDim.new(0, 8)
+
+local AlertSound = Instance.new("Sound", SoundService)
+AlertSound.SoundId = "rbxassetid://131961136"
+AlertSound.Volume = 0.5
+
+--// ==========================================
+--// ตัวแปรระบบ (ค่าที่เมนู WindUI จะมาแก้)
+--// ==========================================
+local isRadarUI_On     = false
+local isRadarSystem_On = false
+local isRadarLocked    = false
+local showName         = false
+local showDist         = false
+local alertEnabled     = false
+local friendOnly       = false
+local alertEnemyOnly   = false
+local radarRadius      = 200
+local alertRange       = 30
+local blips            = {}
+local friendCache      = {}
+local alertCooldown    = 0
+local lastUpdate       = 0
+local UPDATE_RATE      = 0.033
+
+local rotateWithCamera = true
+local showRings        = true
+local showRingLabels   = true
+local useRealTeamColor = true
+
+local customColors   = {} -- [UserId] = {color, name}
+local selectedPlayer = nil
+
+local realisticUI  = false
+local sweepMode    = false
+local sweepSpeed   = 120
+local blinkEnabled = true
+local sweepAngle   = 0
+local BLINK_DURATION  = 2.4
+local BLINK_MIN_RANGE = 600
+local OUTER_BAND      = 0.75
+local BLINK_COOLDOWN  = 8
+
+local blipScale = 1
+local textScale = 1
+
+local colorPresets = {
+    {"ม่วง",  Color3.fromRGB(128, 0, 128)},
+    {"แดง",   Color3.fromRGB(255, 50, 50)},
+    {"เขียว", Color3.fromRGB(50, 200, 50)},
+    {"ฟ้า",   Color3.fromRGB(50, 150, 255)},
+    {"เหลือง", Color3.fromRGB(240, 220, 40)},
+    {"ส้ม",   Color3.fromRGB(255, 140, 0)},
+    {"ชมพู",  Color3.fromRGB(255, 105, 180)},
+    {"ขาว",   Color3.fromRGB(240, 240, 240)},
+}
+local colorIdx = {friend = 1, enemy = 2, team = 3}
+local presetNames = {}
+for i, p in ipairs(colorPresets) do presetNames[i] = p[1] end
+local function presetIndexByName(n)
+    for i, p in ipairs(colorPresets) do if p[1] == n then return i end end
+    return 1
+end
+
+local playerColorOptions = {
+    {name = "แดง",     color = Color3.fromRGB(255, 0, 0)},
+    {name = "เขียว",   color = Color3.fromRGB(0, 255, 0)},
+    {name = "น้ำเงิน", color = Color3.fromRGB(0, 0, 255)},
+    {name = "เหลือง",  color = Color3.fromRGB(255, 255, 0)},
+    {name = "ฟ้า",     color = Color3.fromRGB(0, 255, 255)},
+    {name = "ม่วงแดง", color = Color3.fromRGB(255, 0, 255)},
+    {name = "ดำ",      color = Color3.fromRGB(0, 0, 0)},
+    {name = "ขาว",     color = Color3.fromRGB(255, 255, 255)},
+}
+local playerColorNames = {}
+for i, o in ipairs(playerColorOptions) do playerColorNames[i] = o.name end
+
+--// ==========================================
+--// ฟังก์ชันช่วย
+--// ==========================================
+local function setSweepVisible(v)
+    for _, h in ipairs(sweepLines) do h.Visible = v end
+end
+
+local function updateRings()
+    for _, r in ipairs(rings) do
+        r.frame.Visible = showRings
+        r.label.Visible = showRings and showRingLabels
+        r.label.Text = math.floor(radarRadius * r.fraction) .. "m"
+    end
+end
+
+local function applyRadarStyle()
+    local g = realisticUI
+    local green = Color3.fromRGB(0, 255, 70)
+    RadarScreen.BackgroundColor3 = g and Color3.fromRGB(0, 30, 0) or Color3.fromRGB(40, 40, 40)
+    RadarStroke.Color = g and green or Color3.fromRGB(150, 150, 150)
+    RadarStroke.Transparency = g and 0.1 or 0.5
+    RadarStroke.Thickness = g and 3 or 2
+    for _, r in ipairs(rings) do
+        r.stroke.Color = g and Color3.fromRGB(0, 200, 60) or Color3.fromRGB(170, 170, 170)
+        r.stroke.Transparency = g and 0.35 or 0.6
+        r.label.TextColor3 = g and green or Color3.fromRGB(200, 200, 200)
+    end
+    CenterDot.BackgroundColor3 = g and green or Color3.fromRGB(255, 255, 255)
+    ForwardMarker.BackgroundColor3 = g and green or Color3.fromRGB(255, 255, 255)
+    CrossH.Visible = g
+    CrossV.Visible = g
+end
+
+local function clearBlips()
+    for _, d in pairs(blips) do d.frame:Destroy() end
+    table.clear(blips)
+end
+
+updateRings()
+applyRadarStyle()
+
+--// ==========================================
+--// WindUI : หน้าต่าง + แท็บ
+--// ==========================================
+local Window = WindUI:CreateWindow({
+    Title = "by ปัดคนหล่อ ต้าพุงอ้วน",
+    Icon = "door-open",
+    Author = "by Edit prat & ai",
+})
+
+-- หมวดหมู่ "ระบบเรดาร์" รวมแท็บเรดาร์ทั้งหมดไว้ข้างใน
+local RadarSection = Window:Section({
+    Title = "ระบบเรดาร์"
+})
+
+--// ---------- แท็บ 1 : หลัก ----------
+local TabMain = RadarSection:Tab({ Title = "เรดาร์", Icon = "radar" })
+
+TabMain:Toggle({
+    Title = "หน้าจอเรดาร์",
+    Value = false,
+    Callback = function(state)
+        isRadarUI_On = state
+        RadarScreen.Visible = state
+    end
+})
+
+TabMain:Toggle({
+    Title = "ระบบตรวจจับ",
+    Value = false,
+    Callback = function(state)
+        isRadarSystem_On = state
+        if not state then
+            clearBlips()
+            setSweepVisible(false)
+        end
+    end
+})
+
+TabMain:Toggle({
+    Title = "ล็อคจอเรดาร์",
+    Value = false,
+    Callback = function(state)
+        isRadarLocked = state
+        RadarScreen.Active = not state
+    end
+})
+
+TabMain:Input({
+    Title = "ระยะเรดาร์ (10-100000)",
+    Value = "200",
+    Placeholder = "200",
+    Callback = function(text)
+        local num = tonumber(text)
+        if num then radarRadius = math.clamp(math.floor(num), 10, 100000) end
+        updateRings()
+    end
+})
+
+TabMain:Input({
+    Title = "ระยะแจ้งเตือน (1-1000)",
+    Value = "30",
+    Placeholder = "30",
+    Callback = function(text)
+        local num = tonumber(text)
+        if num then alertRange = math.clamp(math.floor(num), 1, 1000) end
+    end
+})
+
+--// ---------- แท็บ 2 : ตัวกรอง/แจ้งเตือน ----------
+local TabFilter = RadarSection:Tab({ Title = "ตัวกรอง", Icon = "filter" })
+
+TabFilter:Toggle({
+    Title = "แสดงชื่อ",
+    Value = false,
+    Callback = function(state) showName = state end
+})
+
+TabFilter:Toggle({
+    Title = "แสดงระยะห่าง",
+    Value = false,
+    Callback = function(state) showDist = state end
+})
+
+TabFilter:Toggle({
+    Title = "แจ้งเตือนคนใกล้",
+    Value = false,
+    Callback = function(state) alertEnabled = state end
+})
+
+TabFilter:Toggle({
+    Title = "แสดงเฉพาะเพื่อน",
+    Value = false,
+    Callback = function(state)
+        friendOnly = state
+        if state then clearBlips() end
+    end
+})
+
+TabFilter:Toggle({
+    Title = "แจ้งเฉพาะต่างทีม",
+    Value = false,
+    Callback = function(state) alertEnemyOnly = state end
+})
+
+--// ---------- แท็บ 3 : การแสดงผล ----------
+local TabView = RadarSection:Tab({ Title = "การแสดงผล", Icon = "eye" })
+
+TabView:Toggle({
+    Title = "เรดาร์หมุนตามกล้อง",
+    Value = true,
+    Callback = function(state) rotateWithCamera = state end
+})
+
+TabView:Toggle({
+    Title = "แสดงวงระยะ",
+    Value = true,
+    Callback = function(state)
+        showRings = state
+        updateRings()
+    end
+})
+
+TabView:Toggle({
+    Title = "ตัวเลขระยะที่วง",
+    Value = true,
+    Callback = function(state)
+        showRingLabels = state
+        updateRings()
+    end
+})
+
+TabView:Slider({
+    Title = "ขนาดจอเรดาร์",
+    Step = 20,
+    Value = { Min = 100, Max = 400, Default = 180 },
+    Callback = function(value)
+        RadarScreen.Size = UDim2.fromOffset(value, value)
+    end
+})
+
+TabView:Slider({
+    Title = "ความโปร่งใสจอ %",
+    Step = 5,
+    Value = { Min = 0, Max = 95, Default = 80 },
+    Callback = function(value)
+        RadarScreen.BackgroundTransparency = value / 100
+    end
+})
+
+TabView:Slider({
+    Title = "ขนาดจุดผู้เล่น %",
+    Step = 10,
+    Value = { Min = 50, Max = 300, Default = 100 },
+    Callback = function(value) blipScale = value / 100 end
+})
+
+TabView:Slider({
+    Title = "ขนาดตัวอักษรบนเรดาร์ %",
+    Step = 10,
+    Value = { Min = 50, Max = 250, Default = 100 },
+    Callback = function(value) textScale = value / 100 end
+})
+
+--// ---------- แท็บ 4 : สี ----------
+local TabColor = RadarSection:Tab({ Title = "สี", Icon = "palette" })
+
+TabColor:Dropdown({
+    Title = "สีเพื่อน",
+    Values = presetNames,
+    Value = presetNames[colorIdx.friend],
+    Callback = function(option) colorIdx.friend = presetIndexByName(option) end
+})
+
+TabColor:Dropdown({
+    Title = "สีศัตรู/ต่างทีม",
+    Values = presetNames,
+    Value = presetNames[colorIdx.enemy],
+    Callback = function(option) colorIdx.enemy = presetIndexByName(option) end
+})
+
+TabColor:Dropdown({
+    Title = "สีทีมเรา",
+    Values = presetNames,
+    Value = presetNames[colorIdx.team],
+    Callback = function(option) colorIdx.team = presetIndexByName(option) end
+})
+
+TabColor:Toggle({
+    Title = "ใช้สีทีมจริงของเกม",
+    Value = true,
+    Callback = function(state) useRealTeamColor = state end
+})
+
+--// ---------- แท็บ 5 : สีผู้เล่นรายคน ----------
+local TabPlayer = RadarSection:Tab({ Title = "รายคน", Icon = "user" })
+
+local function getPlayerNames()
+    local names = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then table.insert(names, p.Name) end
+    end
+    table.sort(names, function(a, b) return a:lower() < b:lower() end)
+    if #names == 0 then names = {"(ไม่มีผู้เล่นอื่น)"} end
+    return names
+end
+
+local PlayerDropdown = TabPlayer:Dropdown({
+    Title = "เลือกผู้เล่น",
+    Values = getPlayerNames(),
+    Callback = function(option)
+        selectedPlayer = Players:FindFirstChild(option)
+    end
+})
+
+TabPlayer:Dropdown({
+    Title = "ตั้งสีให้ผู้เล่นที่เลือก",
+    Values = playerColorNames,
+    Callback = function(option)
+        if not selectedPlayer or selectedPlayer.Parent ~= Players then
+            selectedPlayer = nil
+            print("[Radar] เลือกผู้เล่นก่อนนะ")
+            return
+        end
+        for _, o in ipairs(playerColorOptions) do
+            if o.name == option then
+                customColors[selectedPlayer.UserId] = {color = o.color, name = o.name}
+                break
+            end
+        end
+    end
+})
+
+TabPlayer:Button({
+    Title = "รีเซ็ตสีผู้เล่นนี้",
+    Callback = function()
+        if selectedPlayer then customColors[selectedPlayer.UserId] = nil end
+    end
+})
+
+TabPlayer:Button({
+    Title = "รีเซ็ตสีทุกคน",
+    Callback = function() table.clear(customColors) end
+})
+
+TabPlayer:Button({
+    Title = "รีเฟรชรายชื่อผู้เล่น",
+    Callback = function() PlayerDropdown:Refresh(getPlayerNames()) end
+})
+
+--// ---------- แท็บ 6 : เรดาร์สมจริง ----------
+local TabReal = RadarSection:Tab({ Title = "สมจริง", Icon = "scan" })
+
+TabReal:Toggle({
+    Title = "UI เรดาร์จริง",
+    Value = false,
+    Callback = function(state)
+        realisticUI = state
+        applyRadarStyle()
+    end
+})
+
+TabReal:Toggle({
+    Title = "สแกนแบบเรดาร์",
+    Value = false,
+    Callback = function(state)
+        sweepMode = state
+        if not state then setSweepVisible(false) end
+    end
+})
+
+TabReal:Slider({
+    Title = "ความเร็วเส้นสแกน (องศา/วินาที)",
+    Step = 30,
+    Value = { Min = 30, Max = 720, Default = 120 },
+    Callback = function(value) sweepSpeed = value end
+})
+
+TabReal:Toggle({
+    Title = "กระพริบขอบนอก (ระยะ ≥ 600)",
+    Value = true,
+    Callback = function(state) blinkEnabled = state end
+})
+
+--// ==========================================
+--// หมวดหมู่ "ระบบ ESP" (แยกจากเรดาร์)
+--// ==========================================
+local ESPSection = Window:Section({
+    Title = "ระบบ ESP"
+})
+
+local TabHighlight = ESPSection:Tab({ Title = "ไฮไลท์", Icon = "highlighter" })
+local TabAim       = ESPSection:Tab({ Title = "จุดเล็ง", Icon = "crosshair" })
+
+local ESP_RENDER_NAME = "ESPUpdateLoop_Mobile"
+pcall(function() RunService:UnbindFromRenderStep(ESP_RENDER_NAME) end)
+
+-- ตัวแปร ESP (ชื่อไม่ชนกับของเรดาร์)
+local ESP_Normal    = false
+local ESP_Highlight = false
+local ESP_Dot       = false
+local ESP_Health    = false
+local Dot_OffsetX   = 0
+local Dot_OffsetY   = 0
+local Dot_Size      = 4
+
+-- จุดเล็งกลางจอ (ใช้ชื่อ ESPDot เพราะ CenterDot ถูกใช้ในจอเรดาร์แล้ว)
+local ESPDot = Instance.new("Frame")
+ESPDot.Name = "CenterDotUI"
+ESPDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+ESPDot.Size = UDim2.fromOffset(Dot_Size, Dot_Size)
+ESPDot.AnchorPoint = Vector2.new(0.5, 0.5)
+ESPDot.Visible = false
+ESPDot.ZIndex = 100
+ESPDot.Parent = ScreenGui
+Instance.new("UICorner", ESPDot).CornerRadius = UDim.new(1, 0)
+
+local HighlightCache = {} -- [Character] = Highlight
+local HealthBarCache = {} -- [Character] = BillboardGui
+
+--// ---------- แท็บไฮไลท์ ----------
+TabHighlight:Toggle({
+    Title = "ESP ตามสีทีม",
+    Value = false,
+    Callback = function(state) ESP_Normal = state end
+})
+
+TabHighlight:Toggle({
+    Title = "เล็งแล้วไฮไลท์ม่วงเข้ม (ต้องเปิดจุดเล็งด้วย)",
+    Value = false,
+    Callback = function(state) ESP_Highlight = state end
+})
+
+TabHighlight:Toggle({
+    Title = "หลอดเลือด HP ข้างตัว",
+    Value = false,
+    Callback = function(state) ESP_Health = state end
+})
+
+--// ---------- แท็บจุดเล็ง ----------
+TabAim:Toggle({
+    Title = "จุดเล็ง",
+    Value = false,
+    Callback = function(state) ESP_Dot = state end
+})
+
+TabAim:Input({
+    Title = "จุดเล็ง แกน X",
+    Value = "0",
+    Placeholder = "0",
+    Callback = function(text)
+        Dot_OffsetX = tonumber(tostring(text):match("%-?%d+")) or 0
+    end
+})
+
+TabAim:Input({
+    Title = "จุดเล็ง แกน Y",
+    Value = "0",
+    Placeholder = "0",
+    Callback = function(text)
+        Dot_OffsetY = tonumber(tostring(text):match("%-?%d+")) or 0
+    end
+})
+
+TabAim:Input({
+    Title = "ขนาดจุดเล็ง (0-100)",
+    Value = "4",
+    Placeholder = "4",
+    Callback = function(text)
+        local val = tonumber(tostring(text):match("%d+")) or 4
+        Dot_Size = math.clamp(val, 0, 100)
+    end
+})
+
+--// ---------- ระบบ ESP ----------
+local function ManageESP()
+    local Camera = Workspace.CurrentCamera
+    if not Camera then return end
+
+    -- 1. จุดเล็ง
+    if ESP_Dot then
+        ESPDot.Visible = true
+        ESPDot.Size = UDim2.fromOffset(Dot_Size, Dot_Size)
+        ESPDot.Position = UDim2.fromOffset(
+            (Camera.ViewportSize.X / 2) + Dot_OffsetX,
+            (Camera.ViewportSize.Y / 2) + Dot_OffsetY
+        )
+    else
+        ESPDot.Visible = false
+    end
+
+    -- 2. Raycast จากจุดเล็งเพื่อหาผู้เล่นที่เล็งอยู่
+    local hoveredCharacter = nil
+    if ESP_Highlight and ESP_Dot then
+        local dotX = (Camera.ViewportSize.X / 2) + Dot_OffsetX
+        local dotY = (Camera.ViewportSize.Y / 2) + Dot_OffsetY
+        local ray = Camera:ViewportPointToRay(dotX, dotY)
+
+        local params = RaycastParams.new()
+        params.FilterDescendantsInstances = {LocalPlayer.Character, ScreenGui}
+        params.FilterType = Enum.RaycastFilterType.Exclude
+
+        local result = Workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+        if result and result.Instance then
+            local model = result.Instance:FindFirstAncestorOfClass("Model")
+            local hum = model and model:FindFirstChildOfClass("Humanoid")
+            if model and Players:GetPlayerFromCharacter(model) and hum and hum.Health > 0 then
+                hoveredCharacter = model
+            end
+        end
+    end
+
+    -- 3. วนผู้เล่น
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local char = p.Character
+            local hum  = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+
+            if char and hum and hrp and hum.Health > 0 then
+                -- ====== Highlight (สีทีม / ม่วงตอนเล็ง) ======
+                local isHovered = (char == hoveredCharacter)
+                if ESP_Normal or (isHovered and ESP_Highlight) then
+                    local hl = HighlightCache[char]
+                    if not hl then
+                        hl = Instance.new("Highlight")
+                        hl.Parent = ScreenGui
+                        HighlightCache[char] = hl
+                    end
+                    hl.Adornee = char
+
+                    if isHovered then
+                        hl.FillColor = Color3.fromRGB(90, 0, 140)
+                        hl.OutlineColor = Color3.fromRGB(180, 50, 255)
+                        hl.FillTransparency = 0.35
+                        hl.OutlineTransparency = 0
+                    else
+                        local teamColor = p.Team and p.TeamColor.Color or Color3.fromRGB(255, 255, 255)
+                        hl.FillColor = teamColor
+                        hl.OutlineColor = teamColor
+                        hl.FillTransparency = 0.6
+                        hl.OutlineTransparency = 0.2
+                    end
+                elseif HighlightCache[char] then
+                    HighlightCache[char]:Destroy()
+                    HighlightCache[char] = nil
+                end
+
+                -- ====== หลอดเลือด HP (BillboardGui หน่วย stud ย่อตามระยะ) ======
+                if ESP_Health then
+                    local hb = HealthBarCache[char]
+                    if not hb then
+                        hb = Instance.new("BillboardGui")
+                        hb.Name = "PlayerHealthBar_Modern"
+                        hb.AlwaysOnTop = true
+                        hb.Size = UDim2.new(0.35, 0, 5.2, 0)
+                        hb.StudsOffset = Vector3.new(2.5, 0, 0)
+                        hb.Adornee = hrp
+                        hb.Parent = ScreenGui
+
+                        local bgFrame = Instance.new("Frame", hb)
+                        bgFrame.Name = "Background"
+                        bgFrame.Size = UDim2.new(1, 0, 1, 0)
+                        bgFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+                        bgFrame.BackgroundTransparency = 0.5
+                        bgFrame.BorderSizePixel = 0
+                        Instance.new("UICorner", bgFrame).CornerRadius = UDim.new(1, 0)
+
+                        local bgStroke = Instance.new("UIStroke", bgFrame)
+                        bgStroke.Thickness = 1.2
+                        bgStroke.Color = Color3.fromRGB(0, 0, 0)
+                        bgStroke.Transparency = 0.2
+
+                        local fillFrame = Instance.new("Frame", bgFrame)
+                        fillFrame.Name = "Fill"
+                        fillFrame.AnchorPoint = Vector2.new(0, 1)
+                        fillFrame.Position = UDim2.new(0, 0, 1, 0)
+                        fillFrame.BorderSizePixel = 0
+                        Instance.new("UICorner", fillFrame).CornerRadius = UDim.new(1, 0)
+
+                        HealthBarCache[char] = hb
+                    end
+
+                    local pct  = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                    local fill = hb.Background.Fill
+                    fill.Size = UDim2.new(1, 0, pct, 0)
+
+                    if pct > 0.7 then
+                        fill.BackgroundColor3 = Color3.fromRGB(46, 204, 113)
+                    elseif pct > 0.4 then
+                        fill.BackgroundColor3 = Color3.fromRGB(241, 196, 15)
+                    elseif pct > 0.2 then
+                        fill.BackgroundColor3 = Color3.fromRGB(230, 126, 34)
+                    else
+                        fill.BackgroundColor3 = Color3.fromRGB(231, 76, 60)
+                    end
+                elseif HealthBarCache[char] then
+                    HealthBarCache[char]:Destroy()
+                    HealthBarCache[char] = nil
+                end
+            else
+                -- ตายหรือไม่มี Humanoid/HRP
+                if char and HighlightCache[char] then HighlightCache[char]:Destroy(); HighlightCache[char] = nil end
+                if char and HealthBarCache[char] then HealthBarCache[char]:Destroy(); HealthBarCache[char] = nil end
+            end
+        end
+    end
+
+    -- เก็บกวาด character ที่หายไปแล้ว
+    for char, hl in pairs(HighlightCache) do
+        if not char.Parent then hl:Destroy(); HighlightCache[char] = nil end
+    end
+    for char, hb in pairs(HealthBarCache) do
+        if not char.Parent then hb:Destroy(); HealthBarCache[char] = nil end
+    end
+end
+
+RunService:BindToRenderStep(ESP_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
+    if not ScreenGui or not ScreenGui.Parent then
+        RunService:UnbindFromRenderStep(ESP_RENDER_NAME)
+        return
+    end
+    ManageESP()
+end)
+
+--// ==========================================
+--// หมวดหมู่ "ระบบเล็ง" (แยกจากเรดาร์และ ESP)
+--// ==========================================
+local AimSection = Window:Section({
+    Title = "ระบบเล็ง"
+})
+
+local TabAimbot  = AimSection:Tab({ Title = "เล็ง", Icon = "target" })
+local TabAimTune = AimSection:Tab({ Title = "ปรับแต่ง", Icon = "sliders-horizontal" })
+
+local AIM_RENDER_NAME = "AimMasterUpdateLoop_Mobile"
+pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
+
+-- ตัวแปรระบบเล็ง (ขึ้นต้นด้วย Aim ไม่ชนกับเรดาร์/ESP)
+local AimNormalEnabled   = false
+local AimSmoothEnabled   = false
+local AimWallbangEnabled = false
+local AimTeamCheck       = true
+local AimLockedTarget    = nil
+local AimFOVRadius       = 100
+
+-- โหมดล็อกเป้า (1 = หัว, 2 = ลำตัว, 3 = หัวและลำตัว)
+local AimTargetMode = 1
+local AimTargetModesText = {"ล็อก: หัว", "ล็อก: ลำตัว", "ล็อก: หัว/ลำตัว"}
+
+-- ค่าความสมูทแยกแกน (0 - 150)
+local AimHorizontalSmooth = 75
+local AimVerticalSmooth   = 75
+
+--// วง FOV
+local AimFOVCircle = Instance.new("Frame")
+AimFOVCircle.Name = "AimFOVCircle"
+AimFOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+AimFOVCircle.BackgroundTransparency = 1
+AimFOVCircle.Size = UDim2.fromOffset(AimFOVRadius * 2, AimFOVRadius * 2)
+AimFOVCircle.Visible = false
+AimFOVCircle.Parent = ScreenGui
+Instance.new("UICorner", AimFOVCircle).CornerRadius = UDim.new(1, 0)
+local AimFOVStroke = Instance.new("UIStroke", AimFOVCircle)
+AimFOVStroke.Thickness = 2
+AimFOVStroke.Color = Color3.fromRGB(255, 85, 85)
+AimFOVStroke.Transparency = 0.2
+
+--// ---------- แท็บ เล็ง ----------
+TabAimbot:Dropdown({
+    Title = "ตำแหน่งล็อก",
+    Values = AimTargetModesText,
+    Value = AimTargetModesText[AimTargetMode],
+    Callback = function(option)
+        for i, t in ipairs(AimTargetModesText) do
+            if t == option then AimTargetMode = i break end
+        end
+    end
+})
+
+TabAimbot:Toggle({
+    Title = "Aimbot ปกติ (ล็อกทันที)",
+    Value = false,
+    Callback = function(state) AimNormalEnabled = state end
+})
+
+TabAimbot:Toggle({
+    Title = "Aimbot Smooth",
+    Value = false,
+    Callback = function(state) AimSmoothEnabled = state end
+})
+
+TabAimbot:Toggle({
+    Title = "เล็งทะลุกำแพง",
+    Value = false,
+    Callback = function(state) AimWallbangEnabled = state end
+})
+
+TabAimbot:Toggle({
+    Title = "ไม่เล็งทีมตัวเอง",
+    Value = true,
+    Callback = function(state) AimTeamCheck = state end
+})
+
+--// ---------- แท็บ ปรับแต่ง ----------
+TabAimTune:Input({
+    Title = "ขนาด FOV",
+    Value = "100",
+    Placeholder = "100",
+    Callback = function(text)
+        local num = tonumber(tostring(text):gsub("%D+", ""))
+        if num and num > 0 then
+            AimFOVRadius = num
+            AimFOVCircle.Size = UDim2.fromOffset(num * 2, num * 2)
+        end
+    end
+})
+
+TabAimTune:Slider({
+    Title = "Smooth แนวนอน",
+    Desc = "≤25 หน่วง | ≤50 ดีเลย์ | ≤100 ปกติ | 101-125 ล่วงหน้า | >125 ล่วงหน้า x2",
+    Step = 1,
+    Value = { Min = 0, Max = 150, Default = AimHorizontalSmooth },
+    Callback = function(value) AimHorizontalSmooth = value end
+})
+
+TabAimTune:Slider({
+    Title = "Smooth แนวตั้ง",
+    Desc = "สเกลเดียวกับแนวนอน",
+    Step = 1,
+    Value = { Min = 0, Max = 150, Default = AimVerticalSmooth },
+    Callback = function(value) AimVerticalSmooth = value end
+})
+
+--// ---------- ตรรกะเล็ง ----------
+-- ตรวจว่าเห็นเป้าหรือไม่ (ทะลุของโปร่ง/ไม่ชน สูงสุด 5 ชั้น)
+local function aimIsPartVisible(targetPart, targetCharacter)
+    if AimWallbangEnabled then return true end
+    if not targetPart then return false end
+
+    local cam = Workspace.CurrentCamera
+    local filter = {}
+    if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
+    if targetCharacter then table.insert(filter, targetCharacter) end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+
+    local currentOrigin = cam.CFrame.Position
+    for _ = 1, 5 do
+        params.FilterDescendantsInstances = filter
+        local remainingDir = targetPart.Position - currentOrigin
+        local result = Workspace:Raycast(currentOrigin, remainingDir, params)
+        if not result then return true end
+
+        local hitPart = result.Instance
+        if hitPart.Transparency >= 0.5 or not hitPart.CanCollide then
+            currentOrigin = result.Position + (remainingDir.Unit * 0.1)
+            table.insert(filter, hitPart)
+        else
+            return false
+        end
+    end
+    return false
+end
+
+local function aimIsSameTeam(targetCharacter)
+    if not AimTeamCheck then return false end
+    local targetPlayer = Players:GetPlayerFromCharacter(targetCharacter)
+    return targetPlayer ~= nil and targetPlayer.Team == LocalPlayer.Team
+end
+
+local function aimGetPoint(character)
+    local head  = character:FindFirstChild("Head")
+    local torso = character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("Torso")
+        or character:FindFirstChild("HumanoidRootPart")
+
+    if AimTargetMode == 1 then
+        if head and aimIsPartVisible(head, character) then return head.Position end
+    elseif AimTargetMode == 2 then
+        if torso and aimIsPartVisible(torso, character) then return torso.Position end
+    elseif AimTargetMode == 3 then
+        if torso and aimIsPartVisible(torso, character) then return torso.Position end
+        if head and aimIsPartVisible(head, character) then return head.Position end
+    end
+    return nil
+end
+
+local function aimIsValidCharacter(character)
+    if not character or not character.Parent then return false end
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not root or humanoid.Health <= 0 then return false end
+    if aimIsSameTeam(character) then return false end
+    return aimGetPoint(character) ~= nil
+end
+
+local function aimGetScreenCenter()
+    local cam = Workspace.CurrentCamera
+    return Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+end
+
+local function aimGetClosestTarget()
+    local cam = Workspace.CurrentCamera
+    local closestCharacter = nil
+    local closestDistance = AimFOVRadius
+    local center = aimGetScreenCenter()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and aimIsValidCharacter(player.Character) then
+            local aimPoint = aimGetPoint(player.Character)
+            if aimPoint then
+                local screenPosition, onScreen = cam:WorldToViewportPoint(aimPoint)
+                if onScreen then
+                    local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - center).Magnitude
+                    if distance < closestDistance then
+                        closestDistance = distance
+                        closestCharacter = player.Character
+                    end
+                end
+            end
+        end
+    end
+
+    return closestCharacter
+end
+
+-- แปลงค่า Smooth 0-150 เป็น alpha (ความเร็วหมุน) และ predFactor (ทำนายล่วงหน้า)
+local function aimParseSmooth(V)
+    local alpha = 0.15
+    local predFactor = 0
+
+    if V <= 25 then
+        alpha = 0.005 + (V / 25) * 0.035
+    elseif V <= 50 then
+        alpha = 0.04 + ((V - 25) / 25) * 0.11
+    elseif V <= 100 then
+        alpha = 0.15 + ((V - 50) / 50) * 0.85
+    elseif V <= 125 then
+        alpha = 0.14
+        predFactor = (V - 100) / 25
+    else
+        alpha = 0.14
+        predFactor = 1 + ((V - 125) / 25)
+    end
+
+    return alpha, predFactor
+end
+
+-- มุมที่สั้นที่สุด กันกล้องหมุนอ้อม
+local function aimShortestAngle(current, target)
+    return (target - current + math.pi) % (math.pi * 2) - math.pi
+end
+
+RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
+    if not ScreenGui or not ScreenGui.Parent then
+        RunService:UnbindFromRenderStep(AIM_RENDER_NAME)
+        return
+    end
+
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+
+    local center = aimGetScreenCenter()
+    AimFOVCircle.Position = UDim2.fromOffset(center.X, center.Y)
+
+    local aimActive = AimNormalEnabled or AimSmoothEnabled
+    AimFOVCircle.Visible = aimActive
+    if not aimActive then
+        AimLockedTarget = nil
+        return
+    end
+
+    -- ปลดล็อกเมื่อเป้าตาย/หาย
+    if AimLockedTarget then
+        local humanoid = AimLockedTarget:FindFirstChildOfClass("Humanoid")
+        if not AimLockedTarget.Parent or (humanoid and humanoid.Health <= 0) then
+            AimLockedTarget = nil
+        end
+    end
+
+    -- ปลดล็อกเมื่อเป้าออกนอก FOV / ไม่เห็น
+    if AimLockedTarget then
+        local aimPoint = aimGetPoint(AimLockedTarget)
+        if aimPoint then
+            local screenPosition, onScreen = cam:WorldToViewportPoint(aimPoint)
+            if onScreen then
+                local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - center).Magnitude
+                if distance > AimFOVRadius then AimLockedTarget = nil end
+            else
+                AimLockedTarget = nil
+            end
+        else
+            AimLockedTarget = nil
+        end
+    end
+
+    if not AimLockedTarget then
+        AimLockedTarget = aimGetClosestTarget()
+    end
+
+    if AimLockedTarget then
+        local aimPoint = aimGetPoint(AimLockedTarget)
+        if aimPoint then
+            local currentCFrame = cam.CFrame
+            local rootPart = AimLockedTarget:FindFirstChild("HumanoidRootPart")
+            local targetVelocity = rootPart and (rootPart.AssemblyLinearVelocity or rootPart.Velocity) or Vector3.new(0, 0, 0)
+
+            local alphaX, predX = aimParseSmooth(AimHorizontalSmooth)
+            local alphaY, predY = aimParseSmooth(AimVerticalSmooth)
+
+            -- โหมดปกติ: ล็อกทันที ไม่ทำนาย (ถ้าเปิดทั้งคู่ โหมดปกติชนะ)
+            if AimNormalEnabled then
+                alphaX, alphaY = 1, 1
+                predX, predY = 0, 0
+            end
+
+            local finalAimPosition = Vector3.new(
+                aimPoint.X + (targetVelocity.X * predX * 0.22),
+                aimPoint.Y + (targetVelocity.Y * predY * 0.22),
+                aimPoint.Z + (targetVelocity.Z * predX * 0.22)
+            )
+
+            local targetLookCFrame = CFrame.lookAt(currentCFrame.Position, finalAimPosition)
+            local currentX, currentY = currentCFrame:ToEulerAnglesYXZ()
+            local targetX, targetY   = targetLookCFrame:ToEulerAnglesYXZ()
+
+            local nextX = currentX + aimShortestAngle(currentX, targetX) * alphaY
+            local nextY = currentY + aimShortestAngle(currentY, targetY) * alphaX
+
+            cam.CFrame = CFrame.new(currentCFrame.Position) * CFrame.fromEulerAnglesYXZ(nextX, nextY, 0)
+        end
+    end
+end)
+
+--// ==========================================
+--// ผู้เล่นเข้า/ออก
+--// ==========================================
+Players.PlayerAdded:Connect(function()
+    PlayerDropdown:Refresh(getPlayerNames())
+end)
+Players.PlayerRemoving:Connect(function(p)
+    friendCache[p.UserId] = nil
+    customColors[p.UserId] = nil
+    if selectedPlayer == p then selectedPlayer = nil end
+    task.defer(function()
+        PlayerDropdown:Refresh(getPlayerNames())
+    end)
+end)
+
+--// ==========================================
+--// ช่วยปรับความโปร่งใส / สแกน
+--// ==========================================
+local function setBlipTransparency(bd, tr)
+    bd.frame.BackgroundTransparency = tr
+    bd.stroke.Transparency = 0.5 + 0.5 * tr
+    bd.info.TextTransparency = tr
+    bd.info.TextStrokeTransparency = tr
+    bd.alt.TextTransparency = tr
+    bd.alt.TextStrokeTransparency = tr
+end
+
+local function sweptBy(bearing, a0, a1)
+    if a1 >= a0 then
+        return bearing > a0 and bearing <= a1
+    end
+    return bearing > a0 or bearing <= a1
+end
+
+--// ==========================================
+--// RENDER LOOP (เรดาร์)
+--// ==========================================
+RunService.RenderStepped:Connect(function()
+    if not isRadarUI_On or not isRadarSystem_On then return end
+
+    local now = os.clock()
+    if now - lastUpdate < UPDATE_RATE then return end
+    local dt = math.min(now - lastUpdate, 0.1)
+    lastUpdate = now
+
+    local myChar = LocalPlayer.Character
+    local myHRP  = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myHRP then return end
+
+    local cam = Workspace.CurrentCamera
+    local camLook = cam.CFrame.LookVector
+    local flatDir = Vector3.new(camLook.X, 0, camLook.Z)
+    if flatDir.Magnitude > 0.001 then
+        flatDir = flatDir.Unit
+    else
+        flatDir = Vector3.new(myHRP.CFrame.LookVector.X, 0, myHRP.CFrame.LookVector.Z).Unit
+    end
+
+    local uiRadius = RadarScreen.AbsoluteSize.X / 2
+
+    local prevSweep = sweepAngle
+    local revTime = TWO_PI / math.rad(sweepSpeed)
+    local viewOffset = rotateWithCamera and math.atan2(flatDir.X, -flatDir.Z) or 0
+    if sweepMode then
+        sweepAngle = (sweepAngle + math.rad(sweepSpeed) * dt) % TWO_PI
+        local trailW = math.max(2, math.ceil(uiRadius * math.rad(SWEEP_STEP)) + 1)
+        for i, h in ipairs(sweepLines) do
+            h.Visible = true
+            h.Rotation = math.deg(sweepAngle - viewOffset) - (i - 1) * SWEEP_STEP
+            h.Size = UDim2.new(0, i == 1 and 2 or trailW, 1, 0)
+        end
+    end
+
+    local markerR = uiRadius - 5
+    if rotateWithCamera then
+        ForwardMarker.Position = UDim2.new(0.5, 0, 0.5, -markerR)
+        ForwardMarker.Rotation = 0
+    else
+        ForwardMarker.Position = UDim2.new(0.5, flatDir.X * markerR, 0.5, flatDir.Z * markerR)
+        ForwardMarker.Rotation = math.deg(math.atan2(flatDir.X, -flatDir.Z))
+    end
+
+    local referenceCFrame = CFrame.lookAt(myHRP.Position, myHRP.Position + flatDir)
+    local validPlayers = {}
+    local closestDist  = math.huge
+    local closestName  = ""
+    local closestColor = Color3.fromRGB(255, 50, 50)
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+
+        if friendCache[player.UserId] == nil then
+            local ok, result = pcall(function()
+                return LocalPlayer:IsFriendsWith(player.UserId)
+            end)
+            friendCache[player.UserId] = ok and result or false
+        end
+        local isFriend   = friendCache[player.UserId]
+        local isSameTeam = (player.Team ~= nil and player.Team == LocalPlayer.Team)
+
+        if friendOnly and not isFriend then continue end
+
+        local targetChar = player.Character
+        local targetHRP  = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+        local targetHum  = targetChar and targetChar:FindFirstChild("Humanoid")
+        if not (targetHRP and targetHum and targetHum.Health > 0) then continue end
+
+        local offset
+        if rotateWithCamera then
+            offset = referenceCFrame:PointToObjectSpace(targetHRP.Position)
+        else
+            offset = targetHRP.Position - myHRP.Position
+        end
+        local dist2D = Vector2.new(offset.X, offset.Z).Magnitude
+        if dist2D > radarRadius then continue end
+
+        validPlayers[player.Name] = true
+
+        local playerColor
+        local custom = customColors[player.UserId]
+        if custom then
+            playerColor = custom.color
+        elseif isFriend then
+            playerColor = colorPresets[colorIdx.friend][2]
+        elseif player.Team then
+            if useRealTeamColor then
+                playerColor = player.TeamColor.Color
+            elseif isSameTeam then
+                playerColor = colorPresets[colorIdx.team][2]
+            else
+                playerColor = colorPresets[colorIdx.enemy][2]
+            end
+        else
+            playerColor = colorPresets[colorIdx.enemy][2]
+        end
+
+        local shouldAlert = not alertEnemyOnly or not isSameTeam
+        if dist2D < closestDist and shouldAlert then
+            closestDist  = dist2D
+            closestName  = player.Name
+            closestColor = playerColor
+        end
+
+        local blipData = blips[player.Name]
+        if not blipData then
+            local blip = Instance.new("Frame")
+            blip.AnchorPoint = Vector2.new(0.5, 0.5)
+            blip.ZIndex = 15
+            Instance.new("UICorner", blip).CornerRadius = UDim.new(1, 0)
+            local blipStroke = Instance.new("UIStroke", blip)
+            blipStroke.Thickness = 1
+            blipStroke.Color = Color3.fromRGB(255, 255, 255)
+            blipStroke.Transparency = 0.5
+            blip.Parent = RadarScreen
+
+            local ping = Instance.new("Frame", blip)
+            ping.AnchorPoint = Vector2.new(0.5, 0.5)
+            ping.Position = UDim2.fromScale(0.5, 0.5)
+            ping.Size = UDim2.fromOffset(8, 8)
+            ping.BackgroundTransparency = 1
+            ping.ZIndex = 15
+            ping.Visible = false
+            Instance.new("UICorner", ping).CornerRadius = UDim.new(1, 0)
+            local pingStroke = Instance.new("UIStroke", ping)
+            pingStroke.Thickness = 1.5
+
+            local infoLabel = Instance.new("TextLabel", blip)
+            infoLabel.Size = UDim2.fromOffset(60, 28)
+            infoLabel.AnchorPoint = Vector2.new(0.5, 1)
+            infoLabel.Position = UDim2.new(0.5, 0, 0, -2)
+            infoLabel.BackgroundTransparency = 1
+            infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+            infoLabel.TextStrokeTransparency = 0
+            infoLabel.Font = Enum.Font.GothamBold
+            infoLabel.TextSize = 8
+            infoLabel.Text = ""
+            infoLabel.ZIndex = 16
+
+            local altLabel = Instance.new("TextLabel", blip)
+            altLabel.Size = UDim2.fromOffset(15, 12)
+            altLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+            altLabel.Position = UDim2.new(0.5, 0, 0.5, 8)
+            altLabel.BackgroundTransparency = 1
+            altLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+            altLabel.TextStrokeTransparency = 0
+            altLabel.Font = Enum.Font.GothamBold
+            altLabel.TextSize = 9
+            altLabel.Text = ""
+            altLabel.ZIndex = 16
+
+            blipData = {
+                frame = blip, info = infoLabel, alt = altLabel,
+                stroke = blipStroke, ping = ping, pingStroke = pingStroke,
+                blinkStart = nil, lastBlink = -100, outerBlinked = false, snapWorld = nil, lastHit = 0,
+            }
+            blips[player.Name] = blipData
+        end
+
+        local blip      = blipData.frame
+        local infoLabel = blipData.info
+        local altLabel  = blipData.alt
+
+        local displayOffset = offset
+        local displayDist   = dist2D
+        local refPos        = targetHRP.Position
+        local tr            = 0
+        local sweepHit      = false
+
+        if sweepMode then
+            local wd = targetHRP.Position - myHRP.Position
+            local bearing = math.atan2(wd.X, -wd.Z)
+            if bearing < 0 then bearing = bearing + TWO_PI end
+
+            if sweptBy(bearing, prevSweep, sweepAngle) then
+                sweepHit = true
+                blipData.snapWorld = targetHRP.Position
+                blipData.lastHit = now
+            end
+
+            if not blipData.snapWorld then
+                blip.Visible = false
+                continue
+            end
+
+            refPos = blipData.snapWorld
+            if rotateWithCamera then
+                displayOffset = referenceCFrame:PointToObjectSpace(refPos)
+            else
+                displayOffset = refPos - myHRP.Position
+            end
+            displayDist = Vector2.new(displayOffset.X, displayOffset.Z).Magnitude
+            tr = math.clamp((now - blipData.lastHit) / revTime, 0, 1) * 0.9
+            blip.Visible = displayDist <= radarRadius
+        else
+            blip.Visible = true
+        end
+
+        local scaleRatio = (radarRadius - 10) / (100000 - 10)
+        local blipSize   = math.clamp(8 - (scaleRatio * 6), 2, 8) * blipScale
+
+        local inOuter  = dist2D >= radarRadius * OUTER_BAND
+        local canBlink = blinkEnabled and radarRadius >= BLINK_MIN_RANGE
+        if inOuter and canBlink then
+            if not blipData.outerBlinked
+                and (not sweepMode or sweepHit)
+                and (now - blipData.lastBlink) > BLINK_COOLDOWN then
+                blipData.blinkStart = now
+                blipData.lastBlink = now
+                blipData.outerBlinked = true
+            end
+        else
+            blipData.outerBlinked = false
+        end
+
+        local flashing = canBlink and blipData.blinkStart and (now - blipData.blinkStart) < BLINK_DURATION
+        if flashing then
+            local el = now - blipData.blinkStart
+            local on = (math.floor(el / 0.4) % 2 == 0)
+            if on then
+                blipSize = blipSize * 1.5
+            else
+                tr = math.max(tr, 0.85)
+            end
+            local pt = (el % 1.2) / 1.2
+            blipData.ping.Visible = true
+            local ps = blipSize + pt * 30 * blipScale
+            blipData.ping.Size = UDim2.fromOffset(ps, ps)
+            blipData.pingStroke.Color = playerColor
+            blipData.pingStroke.Transparency = pt
+        else
+            blipData.ping.Visible = false
+        end
+
+        blip.Size = UDim2.fromOffset(blipSize, blipSize)
+        blip.BackgroundColor3 = playerColor
+        setBlipTransparency(blipData, tr)
+
+        local heightDiff = refPos.Y - myHRP.Position.Y
+        if heightDiff > 10 then
+            altLabel.Text = "^"
+        elseif heightDiff < -10 then
+            altLabel.Text = "v"
+        else
+            altLabel.Text = ""
+        end
+        altLabel.TextSize = math.floor(9 * textScale + 0.5)
+        altLabel.Size = UDim2.fromOffset(15 * textScale, 12 * textScale)
+
+        local infoText = ""
+        if showName then infoText = player.Name end
+        if showDist then
+            local distText = math.floor(displayDist) .. "m"
+            infoText = infoText ~= "" and (infoText .. "\n" .. distText) or distText
+        end
+        infoLabel.Text = infoText
+        infoLabel.TextSize = math.floor(8 * textScale + 0.5)
+        infoLabel.Size = UDim2.fromOffset(60 * textScale, 28 * textScale)
+
+        local scale = uiRadius / radarRadius
+        blip.Position = UDim2.fromOffset(
+            uiRadius + (displayOffset.X * scale),
+            uiRadius + (displayOffset.Z * scale)
+        )
+    end
+
+    for playerName, blipData in pairs(blips) do
+        if not validPlayers[playerName] then
+            blipData.frame:Destroy()
+            blips[playerName] = nil
+        end
+    end
+
+    if alertEnabled and closestDist <= alertRange then
+        local nowClock = os.clock()
+        if nowClock - alertCooldown > 3 then
+            alertCooldown = nowClock
+            AlertSound:Play()
+            AlertLabel.BackgroundColor3 = closestColor
+            AlertLabel.Text = "!! " .. closestName .. " เข้ามาใกล้ (" .. math.floor(closestDist) .. "m) !!"
+            AlertLabel.Visible = true
+            task.delay(2.5, function()
+                AlertLabel.Visible = false
+            end)
+        end
+    end
+end)
+
+--// ==========================================
+--// ลากจอเรดาร์
+--// ==========================================
+local function makeDraggable(frame, checkLock)
+    local dragging, dragInput, dragStart, startPos
+    frame.InputBegan:Connect(function(input)
+        if checkLock and isRadarLocked then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    frame.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            if checkLock and isRadarLocked then dragging = false return end
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+makeDraggable(RadarScreen, true)
