@@ -271,6 +271,105 @@ local Window = WindUI:CreateWindow({
     Author = "by Edit prat & ai",
 })
 
+--// ---------- แท็ก Ping / FPS บนหัวหน้าต่าง ----------
+-- (ใช้ชื่อ fps* เพราะ lastUpdate เป็นของเรดาร์ ห้ามประกาศซ้ำ ไม่งั้นเรดาร์พัง)
+local okPing, PingTag = pcall(function()
+    return Window:Tag({
+        Title = "Ping: 0ms",
+        Color = Color3.fromRGB(100, 200, 255),
+    })
+end)
+
+if okPing and PingTag then
+    task.spawn(function()
+        while true do
+            local success, ping = pcall(function()
+                local Stats = game:GetService("Stats")
+                local pingValue = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+                return math.floor(pingValue)
+            end)
+
+            if success and ping then
+                PingTag:SetTitle("Ping: " .. ping .. "ms")
+
+                if ping <= 50 then
+                    PingTag:SetColor(Color3.fromRGB(0, 255, 0))     -- เขียว
+                elseif ping <= 100 then
+                    PingTag:SetColor(Color3.fromRGB(255, 200, 0))   -- เหลือง
+                elseif ping <= 200 then
+                    PingTag:SetColor(Color3.fromRGB(255, 150, 0))   -- ส้ม
+                else
+                    PingTag:SetColor(Color3.fromRGB(255, 0, 0))     -- แดง
+                end
+            end
+
+            task.wait(2)
+        end
+    end)
+else
+    warn("[UI] Window:Tag ใช้ไม่ได้ในรุ่นนี้ (Ping): " .. tostring(PingTag))
+end
+
+local okFps, FPSTag = pcall(function()
+    return Window:Tag({
+        Title = "FPS: 0",
+        Color = Color3.fromRGB(100, 150, 255),
+    })
+end)
+
+if okFps and FPSTag then
+    local fpsLastUpdate = tick()
+    local fpsFrameCount = 0
+
+    RunService.RenderStepped:Connect(function()
+        fpsFrameCount = fpsFrameCount + 1
+        local now = tick()
+
+        if now - fpsLastUpdate >= 1 then
+            local fps = math.floor(fpsFrameCount / (now - fpsLastUpdate))
+            FPSTag:SetTitle("FPS: " .. fps)
+
+            if fps >= 50 then
+                FPSTag:SetColor(Color3.fromRGB(0, 255, 0))      -- เขียว
+            elseif fps >= 30 then
+                FPSTag:SetColor(Color3.fromRGB(255, 200, 0))    -- เหลือง
+            else
+                FPSTag:SetColor(Color3.fromRGB(255, 0, 0))      -- แดง
+            end
+
+            fpsFrameCount = 0
+            fpsLastUpdate = now
+        end
+    end)
+else
+    warn("[UI] Window:Tag ใช้ไม่ได้ในรุ่นนี้ (FPS): " .. tostring(FPSTag))
+end
+
+--// ---------- แท็กจำนวนผู้เล่นในเซิร์ฟ ----------
+local okPlr, PlayersTag = pcall(function()
+    return Window:Tag({
+        Title = "ผู้เล่น: 0",
+        Color = Color3.fromRGB(100, 200, 100),
+    })
+end)
+
+if okPlr and PlayersTag then
+    local function updatePlayersTag()
+        local count = #Players:GetPlayers()
+        local maxPlayers = Players.MaxPlayers
+        PlayersTag:SetTitle("ผู้เล่น: " .. count .. "/" .. maxPlayers)
+    end
+
+    updatePlayersTag()
+    Players.PlayerAdded:Connect(updatePlayersTag)
+    -- PlayerRemoving ยิงก่อนผู้เล่นหลุดจากลิสต์จริง จึงเลื่อนไปนับหลังจากนั้น
+    Players.PlayerRemoving:Connect(function()
+        task.defer(updatePlayersTag)
+    end)
+else
+    warn("[UI] Window:Tag ใช้ไม่ได้ในรุ่นนี้ (Players): " .. tostring(PlayersTag))
+end
+
 -- หมวดหมู่ "ระบบเรดาร์" รวมแท็บเรดาร์ทั้งหมดไว้ข้างใน
 local RadarSection = Window:Section({
     Title = "ระบบเรดาร์"
@@ -1097,6 +1196,147 @@ RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 
         end
     end
 end)
+
+--// ==========================================
+--// แท็บเดี่ยว "แดช" (อยู่นอกหมวดหมู่)
+--// ==========================================
+local TabDash = Window:Tab({ Title = "แดช", Icon = "zap" })
+
+local TweenService = game:GetService("TweenService")
+
+-- ตัวแปรแดช (ขึ้นต้นด้วย Dash ไม่ชนกับระบบอื่น)
+local DASH_DISTANCE = 4
+local DASH_TIME     = 0.1
+local DASH_COOLDOWN = 0.05
+local dashReady     = true
+local dashLocked    = true   -- true = ปุ่มแดชใช้งานได้ / ลากไม่ได้, false = ลากย้ายได้ / แดชไม่ทำงาน
+local dash1Noclip   = false
+local dash2Noclip   = false
+
+--// ปุ่มแดชลอยบนจอ (ต้องมีไว้กดตอนเล่น เมนู WindUI ใช้กดแดชตอนเมนูเปิดอยู่ไม่ได้)
+local function dashCreateButton(text, pos, color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(65, 65)
+    b.Position = pos
+    b.Text = text
+    b.Font = Enum.Font.GothamBold
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.BackgroundColor3 = color
+    b.Visible = false
+    b.ZIndex = 25
+    b.Parent = ScreenGui
+    Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+    return b
+end
+
+local DashBtn1 = dashCreateButton("แดช 1", UDim2.new(0.85, 0, 0.7, 0), Color3.fromRGB(60, 60, 60))
+local DashBtn2 = dashCreateButton("แดช 2", UDim2.new(0.85, -75, 0.7, 0), Color3.fromRGB(80, 80, 110))
+
+-- sign: 1 = พุ่งไปข้างหน้า, -1 = พุ่งถอยหลัง
+local function dashExecute(sign, noclip)
+    if not dashLocked or not dashReady then return end
+
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    dashReady = false
+    local dir = hrp.CFrame.LookVector * sign
+    local dist = DASH_DISTANCE
+
+    if not noclip then
+        local params = RaycastParams.new()
+        params.FilterDescendantsInstances = {char}
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local result = Workspace:Raycast(hrp.Position, dir * DASH_DISTANCE, params)
+        if result then
+            dist = (result.Position - hrp.Position).Magnitude - 1.5
+        end
+    end
+
+    TweenService:Create(
+        hrp,
+        TweenInfo.new(DASH_TIME),
+        {CFrame = hrp.CFrame + (dir * math.max(0, dist))}
+    ):Play()
+
+    task.wait(DASH_TIME + DASH_COOLDOWN)
+    dashReady = true
+end
+
+DashBtn1.MouseButton1Click:Connect(function() dashExecute(1, dash1Noclip) end)
+DashBtn2.MouseButton1Click:Connect(function() dashExecute(-1, dash2Noclip) end)
+
+--// ลากปุ่มแดช (ลากได้เฉพาะตอนปลดล็อก)
+local function dashMakeDraggable(btn)
+    local dragging, dragStart, startPos, activeInput
+    btn.InputBegan:Connect(function(input)
+        if dashLocked then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            activeInput = input
+            dragStart = input.Position
+            startPos = btn.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging or dashLocked then return end
+        if input == activeInput
+            or input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            btn.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+dashMakeDraggable(DashBtn1)
+dashMakeDraggable(DashBtn2)
+
+--// ---------- เมนู WindUI ----------
+TabDash:Toggle({
+    Title = "แสดงปุ่มแดช 1 (พุ่งหน้า)",
+    Value = false,
+    Callback = function(state) DashBtn1.Visible = state end
+})
+
+TabDash:Toggle({
+    Title = "แสดงปุ่มแดช 2 (พุ่งถอยหลัง)",
+    Value = false,
+    Callback = function(state) DashBtn2.Visible = state end
+})
+
+TabDash:Toggle({
+    Title = "ล็อคปุ่ม (ปิด = ลากย้ายปุ่มได้ แต่แดชไม่ทำงาน)",
+    Value = true,
+    Callback = function(state) dashLocked = state end
+})
+
+TabDash:Toggle({
+    Title = "แดช 1 ทะลุ",
+    Value = false,
+    Callback = function(state) dash1Noclip = state end
+})
+
+TabDash:Toggle({
+    Title = "แดช 2 ทะลุ",
+    Value = false,
+    Callback = function(state) dash2Noclip = state end
+})
+
+TabDash:Input({
+    Title = "ระยะแดช (studs)",
+    Value = "4",
+    Placeholder = "4",
+    Callback = function(text)
+        local num = tonumber(text)
+        if num and num >= 0 then DASH_DISTANCE = num end
+    end
+})
 
 --// ==========================================
 --// ผู้เล่นเข้า/ออก
