@@ -970,7 +970,7 @@ TabAimTune:Input({
     Value = "100",
     Placeholder = "100",
     Callback = function(text)
-        local num = tonumber(tostring(text):gsub("%D+", ""))
+        local num = tonumber(tostring(text):match("%d+"))
         if num and num > 0 then
             AimFOVRadius = num
             AimFOVCircle.Size = UDim2.fromOffset(num * 2, num * 2)
@@ -1196,6 +1196,266 @@ RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 
         end
     end
 end)
+
+--// ==========================================
+--// Silent Aim (อยู่ในหมวด "ระบบเล็ง" ทำงานแยกจาก Aimbot เดิม ไม่แตะโค้ดของมัน)
+--// ต้องใช้ executor ที่มี hookmetamethod, newcclosure, checkcaller, getnamecallmethod
+--// วง FOV / เส้น ต้องใช้ Drawing เพิ่ม
+--// ==========================================
+local TabSilent = AimSection:Tab({ Title = "Silent Aim", Icon = "crosshair" })
+
+local function silentExists(name)
+    local ok, found = pcall(function()
+        if getgenv and getgenv()[name] ~= nil then return true end
+        return getfenv()[name] ~= nil
+    end)
+    return ok and found == true
+end
+
+-- ปิดตัวเก่าก่อน กันรันซ้ำ
+pcall(function()
+    if getgenv and getgenv().UnloadSilentAim then getgenv().UnloadSilentAim() end
+end)
+
+local SilentHooksOK = true
+for _, name in ipairs({ "hookmetamethod", "newcclosure", "checkcaller", "getnamecallmethod" }) do
+    if not silentExists(name) then
+        SilentHooksOK = false
+        warn("[SilentAim] executor ไม่รองรับ: " .. name)
+    end
+end
+
+local SilentDrawingOK = silentExists("Drawing")
+if not SilentDrawingOK then
+    warn("[SilentAim] executor ไม่รองรับ Drawing: วง FOV และเส้นจะไม่แสดง (ตัว Silent Aim ยังทำงานได้)")
+end
+
+local SilentMouse = LocalPlayer:GetMouse()
+
+local SilentConfig = {
+    Enabled   = false,
+    ShowFov   = false,
+    ShowLine  = false,
+    FovRadius = 150,
+    AimPart   = "Head",   -- หรือ "HumanoidRootPart"
+    TeamCheck = false,
+    Segments  = 48,       -- จำนวนเส้นที่ใช้ประกอบวง FOV
+}
+
+local SilentTarget = nil
+
+--// ---------- Drawing (วง FOV + เส้น) ----------
+local SilentFovLines = {}
+local SilentTracer = nil
+local SilentFovShown = false
+
+if SilentDrawingOK then
+    local okDraw, errDraw = pcall(function()
+        for i = 1, SilentConfig.Segments do
+            local line = Drawing.new("Line")
+            line.Thickness = 1.5
+            line.Color     = Color3.fromRGB(255, 255, 255)
+            line.Visible   = false
+            SilentFovLines[i] = line
+        end
+        SilentTracer = Drawing.new("Line")
+        SilentTracer.Thickness = 2
+        SilentTracer.Color     = Color3.fromRGB(255, 60, 60)
+        SilentTracer.Visible   = false
+    end)
+    if not okDraw then
+        SilentDrawingOK = false
+        warn("[SilentAim] สร้าง Drawing ไม่ได้: " .. tostring(errDraw))
+    end
+end
+
+local function silentSetFovVisible(v)
+    if SilentFovShown == v then return end
+    SilentFovShown = v
+    for _, line in ipairs(SilentFovLines) do line.Visible = v end
+end
+
+local function silentUpdateFovCircle(center)
+    local n, r = #SilentFovLines, SilentConfig.FovRadius
+    for i = 1, n do
+        local a1 = ((i - 1) / n) * math.pi * 2
+        local a2 = (i / n) * math.pi * 2
+        SilentFovLines[i].From = center + Vector2.new(math.cos(a1), math.sin(a1)) * r
+        SilentFovLines[i].To   = center + Vector2.new(math.cos(a2), math.sin(a2)) * r
+    end
+end
+
+--// ---------- เลือกเป้า ----------
+local function silentIsValid(p)
+    if p == LocalPlayer then return false end
+    if SilentConfig.TeamCheck and p.Team == LocalPlayer.Team then return false end
+    local char = p.Character
+    if not char then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    return char:FindFirstChild(SilentConfig.AimPart) ~= nil
+end
+
+-- เลือกเป้าที่อยู่ในวง FOV และใกล้กลางจอที่สุด (ไม่เช็คกำแพง ตามต้นฉบับ)
+local function silentGetTarget(cam, center)
+    local best, bestDist = nil, SilentConfig.FovRadius
+    for _, p in ipairs(Players:GetPlayers()) do
+        if silentIsValid(p) then
+            local part = p.Character[SilentConfig.AimPart]
+            local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
+            if onScreen and screenPos.Z > 0 then
+                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                if dist <= bestDist then
+                    best, bestDist = part, dist
+                end
+            end
+        end
+    end
+    return best
+end
+
+--// ---------- อัปเดตทุกเฟรม ----------
+local SilentRenderConn = RunService.RenderStepped:Connect(function()
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+
+    local vp = cam.ViewportSize
+    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+    local active = SilentConfig.Enabled
+
+    SilentTarget = active and silentGetTarget(cam, center) or nil
+
+    if SilentDrawingOK then
+        if active and SilentConfig.ShowFov then
+            silentUpdateFovCircle(center)
+            silentSetFovVisible(true)
+        else
+            silentSetFovVisible(false)
+        end
+
+        if active and SilentConfig.ShowLine and SilentTarget then
+            local sp = cam:WorldToViewportPoint(SilentTarget.Position)
+            SilentTracer.From    = center
+            SilentTracer.To      = Vector2.new(sp.X, sp.Y)
+            SilentTracer.Visible = true
+        elseif SilentTracer then
+            SilentTracer.Visible = false
+        end
+    end
+end)
+
+--// ---------- Hooks ----------
+-- checkcaller() กันไม่ให้ hook ไปกระทบ raycast ของสคริปต์เราเอง (Aimbot / ESP ใช้ Raycast ตรวจกำแพงอยู่)
+local silentOldIndex, silentOldNamecall
+
+if SilentHooksOK then
+    local okIndex, errIndex = pcall(function()
+        silentOldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+            if self == SilentMouse and SilentTarget and not checkcaller() then
+                if key == "Hit" then
+                    return SilentTarget.CFrame
+                elseif key == "Target" then
+                    return SilentTarget
+                end
+            end
+            return silentOldIndex(self, key)
+        end))
+    end)
+    if not okIndex then warn("[SilentAim] hook __index พัง: " .. tostring(errIndex)) end
+
+    local okNc, errNc = pcall(function()
+        silentOldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            local method = getnamecallmethod()
+
+            if SilentTarget and self == Workspace and not checkcaller() then
+                if method == "Raycast" then
+                    local args = table.pack(...)
+                    local origin, dir = args[1], args[2]
+                    if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" then
+                        local toTarget = SilentTarget.Position - origin
+                        if toTarget.Magnitude > 0 then
+                            args[2] = toTarget.Unit * dir.Magnitude
+                            return silentOldNamecall(self, table.unpack(args, 1, args.n))
+                        end
+                    end
+
+                elseif method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" then
+                    local args = table.pack(...)
+                    local ray = args[1]
+                    if typeof(ray) == "Ray" then
+                        local toTarget = SilentTarget.Position - ray.Origin
+                        if toTarget.Magnitude > 0 then
+                            args[1] = Ray.new(ray.Origin, toTarget.Unit * ray.Direction.Magnitude)
+                            return silentOldNamecall(self, table.unpack(args, 1, args.n))
+                        end
+                    end
+                end
+            end
+
+            return silentOldNamecall(self, ...)
+        end))
+    end)
+    if not okNc then warn("[SilentAim] hook __namecall พัง: " .. tostring(errNc)) end
+end
+
+-- ปิดสคริป: getgenv().UnloadSilentAim()
+pcall(function()
+    getgenv().UnloadSilentAim = function()
+        SilentConfig.Enabled = false
+        SilentTarget = nil
+        SilentRenderConn:Disconnect()
+        for _, line in ipairs(SilentFovLines) do pcall(function() line:Remove() end) end
+        if SilentTracer then pcall(function() SilentTracer:Remove() end) end
+        -- hook ยังค้างอยู่ แต่ SilentTarget เป็น nil จึงส่งผ่านค่าเดิมทั้งหมด
+    end
+end)
+
+--// ---------- เมนู WindUI ----------
+TabSilent:Toggle({
+    Title = "Silent Aim",
+    Value = false,
+    Callback = function(state)
+        if state and not SilentHooksOK then
+            warn("[SilentAim] executor นี้ไม่รองรับ hook ที่จำเป็น เปิดไปก็ไม่ทำงาน")
+        end
+        SilentConfig.Enabled = state
+    end
+})
+
+TabSilent:Toggle({
+    Title = "แสดงวง FOV (Silent Aim)",
+    Value = false,
+    Callback = function(state) SilentConfig.ShowFov = state end
+})
+
+TabSilent:Toggle({
+    Title = "แสดงเส้นบอกเป้า (Silent Aim)",
+    Value = false,
+    Callback = function(state) SilentConfig.ShowLine = state end
+})
+
+TabSilent:Dropdown({
+    Title = "ตำแหน่งเป้า",
+    Values = { "Head", "HumanoidRootPart" },
+    Value = "Head",
+    Callback = function(option) SilentConfig.AimPart = option end
+})
+
+TabSilent:Toggle({
+    Title = "ไม่เล็งทีมตัวเอง",
+    Value = false,
+    Callback = function(state) SilentConfig.TeamCheck = state end
+})
+
+TabSilent:Input({
+    Title = "ขนาด FOV (Silent Aim)",
+    Value = "150",
+    Placeholder = "150",
+    Callback = function(text)
+        local num = tonumber(tostring(text):match("%d+"))
+        if num and num > 0 then SilentConfig.FovRadius = num end
+    end
+})
 
 --// ==========================================
 --// แท็บเดี่ยว "แดช" (อยู่นอกหมวดหมู่)
