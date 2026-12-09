@@ -1,0 +1,116 @@
+-- Dumper mini | ต้องมี writefile, makefolder, isfolder (appendfile/decompile ไม่บังคับ)
+local UIS, RS = game:GetService("UserInputService"), game:GetService("RunService")
+local SV = {
+    {"Workspace","★★★","แมพ/ชิ้นส่วน"}, {"ReplicatedStorage","★★★","Remote/โมดูล"},
+    {"StarterGui","★★☆","UI เกม"}, {"StarterPlayer","★★☆","สคริปต์ผู้เล่น"},
+    {"ReplicatedFirst","★★☆","โหลดก่อนเกม"}, {"StarterPack","★☆☆","อาวุธเริ่มต้น"},
+    {"Lighting","★☆☆","แสง/เอฟเฟกต์"}, {"SoundService","★☆☆","เสียง"},
+    {"Teams","★☆☆","ทีม"}, {"ServerScriptService","☆☆☆","มักว่าง"},
+}
+local PART = {"Position","Size","Material","Anchored","CanCollide","Transparency"}
+local MISC = {"Text","Value","SoundId","MeshId","TextureID","Image"}
+-- {instance ต่อรอบ, วินาทีที่พัก}  โหมดช้า = เบา ไม่แลค แต่นานกว่า
+local FAST, SLOW = {300, 0}, {20, 0.07}
+
+local function mk(c, p, par) local o = Instance.new(c) for k, v in pairs(p) do o[k] = v end o.Parent = par return o end
+local function rd(o, r) mk("UICorner", {CornerRadius = UDim.new(0, r or 5)}, o) end
+local function btn(p, par, r) p.BorderSizePixel = 0 p.Font = Enum.Font.GothamBold p.TextSize = p.TextSize or 12 p.TextColor3 = p.TextColor3 or Color3.new(1,1,1) local b = mk("TextButton", p, par) rd(b, r) return b end
+
+local okH, hui = pcall(function() return gethui() end)
+local gui = mk("ScreenGui", {Name = "DumperGui", ResetOnSpawn = false}, okH and hui or game:GetService("CoreGui"))
+local main = mk("Frame", {Size = UDim2.fromOffset(230, 262), Position = UDim2.fromOffset(40, 60), BackgroundColor3 = Color3.fromRGB(24,24,30), BorderSizePixel = 0, ClipsDescendants = true}, gui)
+rd(main, 8)
+local title = mk("TextLabel", {Size = UDim2.new(1,0,0,22), BackgroundColor3 = Color3.fromRGB(110,60,190), Text = "  Dumper", TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 12, BorderSizePixel = 0}, main)
+rd(title, 8)
+local mn = btn({Position = UDim2.new(1,-22,0,0), Size = UDim2.fromOffset(22,22), BackgroundTransparency = 1, Text = "-", TextSize = 16}, title)
+local col = false
+mn.MouseButton1Click:Connect(function() col = not col main.Size = UDim2.fromOffset(230, col and 22 or 262) mn.Text = col and "+" or "-" end)
+
+do -- drag
+    local d, sp, sm
+    local function isP(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+    title.InputBegan:Connect(function(i) if isP(i) then d, sp, sm = true, main.Position, i.Position end end)
+    UIS.InputChanged:Connect(function(i) if d and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local x = i.Position - sm main.Position = UDim2.new(sp.X.Scale, sp.X.Offset + x.X, sp.Y.Scale, sp.Y.Offset + x.Y) end end)
+    UIS.InputEnded:Connect(function(i) if isP(i) then d = false end end)
+end
+
+local C_ON, C_OFF = Color3.fromRGB(70,45,120), Color3.fromRGB(40,40,50)
+local allB = btn({Position = UDim2.fromOffset(6,26), Size = UDim2.new(0.5,-9,0,20), BackgroundColor3 = Color3.fromRGB(50,50,65), Text = "ทั้งหมด", TextSize = 11}, main)
+local slowB = btn({Position = UDim2.new(0.5,3,0,26), Size = UDim2.new(0.5,-9,0,20), BackgroundColor3 = C_OFF, Text = "โหมดช้า: ปิด", TextSize = 11}, main)
+local list = mk("ScrollingFrame", {Position = UDim2.fromOffset(6,50), Size = UDim2.new(1,-12,0,124), BackgroundColor3 = Color3.fromRGB(32,32,40), BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.fromOffset(0, #SV * 22)}, main)
+mk("UIListLayout", {Padding = UDim.new(0,1)}, list)
+
+local sel, rows, slow = {}, {}, false
+local function paint(n) local r = rows[n] r.Text = (sel[n] and "[x] " or "[ ] ") .. n .. "  " .. r.star .. "  " .. r.d r.BackgroundColor3 = sel[n] and C_ON or C_OFF end
+for _, s in ipairs(SV) do
+    local b = btn({Size = UDim2.new(1,-4,0,21), AutoButtonColor = false, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.Gotham, TextSize = 10, TextTruncate = Enum.TextTruncate.AtEnd}, list, 3)
+    b.Font = Enum.Font.Gotham
+    rawset(rows, s[1], b) b:SetAttribute("x", 1)
+    rows[s[1]] = setmetatable({star = s[2], d = s[3]}, {__index = b, __newindex = b})
+    paint(s[1])
+    b.MouseButton1Click:Connect(function() sel[s[1]] = not sel[s[1]] paint(s[1]) end)
+end
+local allOn = false
+allB.MouseButton1Click:Connect(function() allOn = not allOn for _, s in ipairs(SV) do sel[s[1]] = allOn paint(s[1]) end end)
+slowB.MouseButton1Click:Connect(function() slow = not slow slowB.Text = "โหมดช้า: " .. (slow and "เปิด" or "ปิด") slowB.BackgroundColor3 = slow and Color3.fromRGB(190,130,40) or C_OFF end)
+
+local go = btn({Position = UDim2.fromOffset(6,180), Size = UDim2.new(1,-12,0,24), BackgroundColor3 = Color3.fromRGB(90,190,90), Text = "DUMP", TextColor3 = Color3.new(0,0,0), TextSize = 13}, main)
+local bg = mk("Frame", {Position = UDim2.fromOffset(6,210), Size = UDim2.new(1,-12,0,16), BackgroundColor3 = C_OFF, BorderSizePixel = 0}, main) rd(bg)
+local fill = mk("Frame", {Size = UDim2.fromScale(0,1), BackgroundColor3 = Color3.fromRGB(110,60,190), BorderSizePixel = 0}, bg) rd(fill)
+local pct = mk("TextLabel", {Size = UDim2.fromScale(1,1), BackgroundTransparency = 1, Text = "0%", TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 10}, bg)
+local st = mk("TextLabel", {Position = UDim2.fromOffset(6,230), Size = UDim2.new(1,-12,0,26), BackgroundTransparency = 1, Text = "พร้อม", TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = Color3.fromRGB(200,200,210), Font = Enum.Font.Gotham, TextSize = 10, TextWrapped = true}, main)
+
+local function prog(d, t) local p = t > 0 and d / t or 1 fill.Size = UDim2.fromScale(p, 1) pct.Text = ("%d%% (%d/%d)"):format(p * 100, d, t) end
+
+local function ser(i)
+    local o = {"[" .. i.ClassName .. "] " .. i:GetFullName()}
+    local function g(l) for _, p in ipairs(l) do local ok, v = pcall(function() return i[p] end) if ok and v ~= nil then o[#o+1] = "  " .. p .. "=" .. tostring(v) end end end
+    if i:IsA("BasePart") then g(PART) end
+    g(MISC)
+    if decompile and i:IsA("LuaSourceContainer") then
+        local ok, s = pcall(decompile, i) o[#o+1] = "  --[[src]]\n" .. tostring(ok and s or "-- decompile fail")
+    end
+    return table.concat(o, "\n")
+end
+
+local busy = false
+local function run()
+    if busy then return end
+    local T, tot = {}, 0
+    for _, s in ipairs(SV) do if sel[s[1]] then
+        local ok, sv = pcall(game.GetService, game, s[1])
+        if ok and sv then local d = sv:GetDescendants() T[#T+1] = {s[1], sv, d} tot += #d + 1 end
+    end end
+    if #T == 0 then st.Text = "ยังไม่ได้เลือก" return end
+    busy, go.Text = true, "กำลังดั้ม..."
+    local per, wait = table.unpack(slow and SLOW or FAST)
+    local dir = "Dump_" .. game.PlaceId
+    if not isfolder(dir) then makefolder(dir) end
+    local done = 0
+    for _, t in ipairs(T) do
+        local path, buf = dir .. "/" .. t[1] .. ".txt", {}
+        writefile(path, "-- " .. t[1] .. "\n")
+        local function flush()
+            if #buf == 0 then return end
+            local c = table.concat(buf, "\n") .. "\n" buf = {}
+            if appendfile then appendfile(path, c) else writefile(path, (readfile(path)) .. c) end
+        end
+        buf[1] = ser(t[2]) done += 1
+        for n, i in ipairs(t[3]) do
+            local ok, s = pcall(ser, i) if ok then buf[#buf+1] = s end
+            done += 1
+            if n % per == 0 then
+                flush() prog(done, tot) st.Text = t[1] .. " > " .. i.Name
+                if wait > 0 then task.wait(wait) else RS.Heartbeat:Wait() end
+            end
+        end
+        flush() prog(done, tot)
+    end
+    st.Text = "เสร็จ -> workspace/" .. dir .. "/"
+    busy, go.Text = false, "DUMP"
+end
+go.MouseButton1Click:Connect(function()
+    local ok, e = pcall(run)
+    if not ok then st.Text = "error: " .. tostring(e) busy, go.Text = false, "DUMP" end
+end)
