@@ -14,6 +14,22 @@ local LocalPlayer = Players.LocalPlayer
 local UI_NAME = "PrivateRadarUI_Mobile"
 local TWO_PI = math.pi * 2
 
+--// แคชรายชื่อเพื่อนที่ใช้ร่วมกันได้ทั้ง Aimbot และ Silent Aim
+--// (IsFriendsWith เป็นการเรียกเน็ต แคชไว้กันหน่วง/สแปมคำขอ)
+local AimFriendCache = {}
+local function isFriend(player)
+    if AimFriendCache[player.UserId] == nil then
+        local ok, result = pcall(function()
+            return LocalPlayer:IsFriendsWith(player.UserId)
+        end)
+        AimFriendCache[player.UserId] = ok and result or false
+    end
+    return AimFriendCache[player.UserId]
+end
+Players.PlayerRemoving:Connect(function(p)
+    AimFriendCache[p.UserId] = nil
+end)
+
 local OldUI = LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(UI_NAME)
 if OldUI then OldUI:Destroy() end
 
@@ -263,12 +279,28 @@ updateRings()
 applyRadarStyle()
 
 --// ==========================================
+--// ระบบคีย์ (KeySystem)
+--// ==========================================
+local KeySystem = {
+    Title = "larbHUB",
+    Note = "ยินดีต้อนรับสู่ larbHUB",
+
+    KeyValidator = function(key)
+        return key == "ลาบหมูเผ็ดน้อย"
+    end,
+
+    SaveKey = true,
+    URL = "https://discord.gg/zn2Z6KgyB"
+}
+
+--// ==========================================
 --// WindUI : หน้าต่าง + แท็บ
 --// ==========================================
 local Window = WindUI:CreateWindow({
     Title = "by ปัดคนหล่อ ต้าพุงอ้วน",
     Icon = "door-open",
     Author = "by Edit prat & ai",
+    KeySystem = KeySystem,
 })
 
 --// ---------- แท็ก Ping / FPS บนหัวหน้าต่าง ----------
@@ -903,6 +935,7 @@ local AimNormalEnabled   = false
 local AimSmoothEnabled   = false
 local AimWallbangEnabled = false
 local AimTeamCheck       = true
+local AimFriendCheck     = true
 local AimLockedTarget    = nil
 local AimFOVRadius       = 100
 
@@ -964,6 +997,12 @@ TabAimbot:Toggle({
     Callback = function(state) AimTeamCheck = state end
 })
 
+TabAimbot:Toggle({
+    Title = "ไม่เล็งเพื่อน",
+    Value = true,
+    Callback = function(state) AimFriendCheck = state end
+})
+
 --// ---------- แท็บ ปรับแต่ง ----------
 TabAimTune:Input({
     Title = "ขนาด FOV",
@@ -996,8 +1035,9 @@ TabAimTune:Slider({
 
 --// ---------- ตรรกะเล็ง ----------
 -- ตรวจว่าเห็นเป้าหรือไม่ (ทะลุของโปร่ง/ไม่ชน สูงสุด 5 ชั้น)
-local function aimIsPartVisible(targetPart, targetCharacter)
-    if AimWallbangEnabled then return true end
+-- ใช้ร่วมกันได้ทั้ง Aimbot และ Silent Aim: bypassWall = true แปลว่าข้ามการเช็คกำแพง
+local function raycastVisible(targetPart, targetCharacter, bypassWall)
+    if bypassWall then return true end
     if not targetPart then return false end
 
     local cam = Workspace.CurrentCamera
@@ -1033,6 +1073,12 @@ local function aimIsSameTeam(targetCharacter)
     return targetPlayer ~= nil and targetPlayer.Team == LocalPlayer.Team
 end
 
+local function aimIsFriend(targetCharacter)
+    if not AimFriendCheck then return false end
+    local targetPlayer = Players:GetPlayerFromCharacter(targetCharacter)
+    return targetPlayer ~= nil and isFriend(targetPlayer)
+end
+
 local function aimGetPoint(character)
     local head  = character:FindFirstChild("Head")
     local torso = character:FindFirstChild("UpperTorso")
@@ -1040,12 +1086,12 @@ local function aimGetPoint(character)
         or character:FindFirstChild("HumanoidRootPart")
 
     if AimTargetMode == 1 then
-        if head and aimIsPartVisible(head, character) then return head.Position end
+        if head and raycastVisible(head, character, AimWallbangEnabled) then return head.Position end
     elseif AimTargetMode == 2 then
-        if torso and aimIsPartVisible(torso, character) then return torso.Position end
+        if torso and raycastVisible(torso, character, AimWallbangEnabled) then return torso.Position end
     elseif AimTargetMode == 3 then
-        if torso and aimIsPartVisible(torso, character) then return torso.Position end
-        if head and aimIsPartVisible(head, character) then return head.Position end
+        if torso and raycastVisible(torso, character, AimWallbangEnabled) then return torso.Position end
+        if head and raycastVisible(head, character, AimWallbangEnabled) then return head.Position end
     end
     return nil
 end
@@ -1056,6 +1102,7 @@ local function aimIsValidCharacter(character)
     local root = character:FindFirstChild("HumanoidRootPart")
     if not humanoid or not root or humanoid.Health <= 0 then return false end
     if aimIsSameTeam(character) then return false end
+    if aimIsFriend(character) then return false end
     return aimGetPoint(character) ~= nil
 end
 
@@ -1233,13 +1280,15 @@ end
 local SilentMouse = LocalPlayer:GetMouse()
 
 local SilentConfig = {
-    Enabled   = false,
-    ShowFov   = false,
-    ShowLine  = false,
-    FovRadius = 150,
-    AimPart   = "Head",   -- หรือ "HumanoidRootPart"
-    TeamCheck = false,
-    Segments  = 48,       -- จำนวนเส้นที่ใช้ประกอบวง FOV
+    Enabled     = false,
+    ShowFov     = false,
+    ShowLine    = false,
+    FovRadius   = 150,
+    AimPart     = "Head",   -- หรือ "HumanoidRootPart"
+    TeamCheck   = false,
+    FriendCheck = false,
+    Wallbang    = false,    -- false = เช็คกำแพงจริง (ไม่เล็งทะลุ), true = ทะลุกำแพงได้
+    Segments    = 48,       -- จำนวนเส้นที่ใช้ประกอบวง FOV
 }
 
 local SilentTarget = nil
@@ -1285,18 +1334,25 @@ local function silentUpdateFovCircle(center)
     end
 end
 
---// ---------- เลือกเป้า ----------
+--// ---------- เลือกเป้า (เพิ่มเช็คเพื่อน + เช็คกำแพง) ----------
 local function silentIsValid(p)
     if p == LocalPlayer then return false end
     if SilentConfig.TeamCheck and p.Team == LocalPlayer.Team then return false end
+    if SilentConfig.FriendCheck and isFriend(p) then return false end
+
     local char = p.Character
     if not char then return false end
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return false end
-    return char:FindFirstChild(SilentConfig.AimPart) ~= nil
+
+    local part = char:FindFirstChild(SilentConfig.AimPart)
+    if not part then return false end
+
+    -- ใช้ raycastVisible ตัวเดียวกับ Aimbot: ทะลุของโปร่ง/ไม่ชนได้ แต่โดนกำแพงจริงแล้วตัดสิทธิ์เป้านั้น
+    return raycastVisible(part, char, SilentConfig.Wallbang)
 end
 
--- เลือกเป้าที่อยู่ในวง FOV และใกล้กลางจอที่สุด (ไม่เช็คกำแพง ตามต้นฉบับ)
+-- เลือกเป้าที่อยู่ในวง FOV และใกล้กลางจอที่สุด
 local function silentGetTarget(cam, center)
     local best, bestDist = nil, SilentConfig.FovRadius
     for _, p in ipairs(Players:GetPlayers()) do
@@ -1445,6 +1501,18 @@ TabSilent:Toggle({
     Title = "ไม่เล็งทีมตัวเอง",
     Value = false,
     Callback = function(state) SilentConfig.TeamCheck = state end
+})
+
+TabSilent:Toggle({
+    Title = "ไม่เล็งเพื่อน",
+    Value = false,
+    Callback = function(state) SilentConfig.FriendCheck = state end
+})
+
+TabSilent:Toggle({
+    Title = "เล็งทะลุกำแพง",
+    Value = false,
+    Callback = function(state) SilentConfig.Wallbang = state end
 })
 
 TabSilent:Input({
