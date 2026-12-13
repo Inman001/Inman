@@ -1,1053 +1,721 @@
-local okUI, UI = pcall(function()
-    return loadstring(game:HttpGet(
-        "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
-    ))()
-end)
-if not okUI or not UI then
-    warn("[LarbHub] โหลด LarbUI ไม่สำเร็จ: " .. tostring(UI))
-    return
+-- LarbUI.lua : WindUI-style API on top of the Larb-HUB look.
+-- Usage: local UI = loadstring(game:HttpGet("<raw url of this file>"))()
+
+local Players      = game:GetService("Players")
+local UIS          = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting     = game:GetService("Lighting")
+local CoreGui      = game:GetService("CoreGui")
+local LocalPlayer  = Players.LocalPlayer
+
+local Lib = { Flags = {} }
+local activeWindow = nil
+
+local Theme = {
+    Panel      = Color3.fromRGB(26, 26, 26),
+    Item       = Color3.fromRGB(38, 38, 38),
+    Stroke     = Color3.fromRGB(72, 72, 72),
+    Text       = Color3.fromRGB(235, 235, 235),
+    Dim        = Color3.fromRGB(140, 140, 140),
+    Off        = Color3.fromRGB(58, 58, 58),
+    On         = Color3.fromRGB(135, 135, 135),
+    Knob       = Color3.fromRGB(255, 255, 255),
+    KnobOff    = Color3.fromRGB(110, 110, 110),
+    GradTop    = Color3.fromRGB(40, 40, 40),
+    GradBottom = Color3.fromRGB(6, 6, 6),
+}
+local Alpha = { Panel = 0.55, Item = 0.45 }
+
+local DEFAULTS = {
+    Title        = "Larb-HUB",
+    Author       = "",
+    Icon         = 123677364221536,
+    ToggleKey    = Enum.KeyCode.RightShift,
+    Size         = Vector2.new(546, 340),   -- width +5% (was 520)
+    SidebarW     = 150,
+    TopMargin    = 70,
+    Transparency = 0.25,   -- window see-through amount
+    Blur         = 16,     -- 0 = off
+    ToggleBtn    = { Size = 34, LeftGap = 10, BottomGap = 16, DragSlop = 6 },
+}
+
+----------------------------------------------------------------- helpers
+local function tween(obj, props, t)
+    TweenService:Create(obj, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad), props):Play()
 end
 
---// ==========================================
---// ตัวแปรพื้นฐาน
---// ==========================================
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local Workspace = game:GetService("Workspace")
-
-local LocalPlayer = Players.LocalPlayer
-local G = (getgenv and getgenv()) or _G
-
---// ถอนของรอบก่อนถ้ารันซ้ำ
-if G.LarbHubUnload then pcall(G.LarbHubUnload) end
-
-local Alive = true
-local Cleanup = { conns = {}, steps = {}, drawings = {} }
-local function track(conn)
-    table.insert(Cleanup.conns, conn)
-    return conn
+local function new(class, props, parent)
+    local inst = Instance.new(class)
+    for k, v in pairs(props) do inst[k] = v end
+    inst.Parent = parent
+    return inst
 end
 
---// ==========================================
---// แคชเพื่อน (ดึงล่วงหน้า แล้วอ่านอย่างเดียว) + เช็คทีม
---// ==========================================
-local AimFriendCache = {}
-
-local function prefetchFriend(p)
-    if p == LocalPlayer or AimFriendCache[p.UserId] ~= nil then return end
-    task.spawn(function()
-        local ok, res = pcall(function()
-            return LocalPlayer:IsFriendsWith(p.UserId)
-        end)
-        AimFriendCache[p.UserId] = (ok and res == true) or false
-    end)
+local function round(inst, radius)
+    new("UICorner", { CornerRadius = UDim.new(0, radius) }, inst)
 end
 
-local function isFriend(player)
-    return AimFriendCache[player.UserId] == true
+local function stroke(inst, color, transparency)
+    return new("UIStroke", { Color = color or Theme.Stroke, Thickness = 1,
+        Transparency = transparency or 0.2,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, inst)
 end
 
--- เกมที่ไม่มีทีม Team เป็น nil ทุกคน ห้ามนับเป็นทีมเดียวกัน
-local function sameTeam(p)
-    return p.Team ~= nil and p.Team == LocalPlayer.Team
+local function line(parent, size, pos)
+    return new("Frame", { Size = size, Position = pos, BackgroundColor3 = Theme.Stroke,
+        BackgroundTransparency = 0.4, BorderSizePixel = 0 }, parent)
 end
 
-for _, p in ipairs(Players:GetPlayers()) do prefetchFriend(p) end
-track(Players.PlayerAdded:Connect(prefetchFriend))
-track(Players.PlayerRemoving:Connect(function(p)
-    AimFriendCache[p.UserId] = nil
-end))
-
---// ==========================================
---// GUI สำหรับวาดองค์ประกอบในเกม
---// ==========================================
-local GAME_UI_NAME = "PrivateFeatureUI_Mobile"
-local OldGameUI = LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(GAME_UI_NAME)
-if OldGameUI then OldGameUI:Destroy() end
-
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = GAME_UI_NAME
-ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
---// ==========================================
---// เช็คกำแพง (ใช้ร่วม Aimbot และ Silent Aim) + แคชต่อเฟรม
---// ==========================================
-local visCache = {}
-local function beginFrameCache()
-    table.clear(visCache)
+local function label(parent, text, size, color, pos, sz)
+    return new("TextLabel", {
+        BackgroundTransparency = 1, Text = text, TextSize = size or 13,
+        Font = Enum.Font.GothamMedium, TextColor3 = color or Theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Position = pos or UDim2.new(), Size = sz or UDim2.new(1, 0, 1, 0),
+    }, parent)
 end
 
--- state ของ Silent Aim ประกาศตรงนี้ เพราะเช็คกำแพงต้องใช้ธง InRay
-local SilentState = G.LarbSilentState or {}
-G.LarbSilentState = SilentState
-SilentState.InRay = false
-
--- WALL_STRICT = true : ชิ้นส่วนที่ Transparency < WALL_INVISIBLE บังเสมอ ไม่ดู CanCollide
--- WALL_STRICT = false: กฎเดิม (โปร่ง >= 0.5 หรือ CanCollide = false ถือว่าไม่บัง)
-local WALL_STRICT    = true
-local WALL_INVISIBLE = 0.9
-
-local WallDebug = false
-local wallDebugLast = setmetatable({}, { __mode = "k" })
-
--- เรย์ของสคริปต์เอง เรียกแบบ Workspace.Raycast(Workspace, ...) ไม่ใช่ ":" จะไม่เข้า hook __namecall
--- และตั้งธง InRay ซ้ำอีกชั้น กัน hook ของ Silent Aim ดัดเรย์เช็คกำแพงของเราเอง
--- คืน ok, result ; ok = false แปลว่าเรย์ error (ห้ามตีความเป็น "ไม่มีอะไรบัง")
-local function internalRaycast(origin, direction, params)
-    SilentState.InRay = true
-    local ok, result = pcall(Workspace.Raycast, Workspace, origin, direction, params)
-    SilentState.InRay = false
-    return ok, result
+local function isPointer(i)
+    return i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch
 end
 
-local function partBlocks(part)
-    if WALL_STRICT then
-        return part.Transparency < WALL_INVISIBLE
-    end
-    return not (part.Transparency >= 0.5 or not part.CanCollide)
+local function isMove(i)
+    return i.UserInputType == Enum.UserInputType.MouseMovement
+        or i.UserInputType == Enum.UserInputType.Touch
 end
 
--- bypassWall = true แปลว่าข้ามการเช็คกำแพง
-local function raycastVisible(targetPart, targetCharacter, bypassWall)
-    if bypassWall then return true end
-    if not targetPart then return false end
-
-    local cached = visCache[targetPart]
-    if cached ~= nil then return cached end
-
-    local cam = Workspace.CurrentCamera
-    if not cam then return false end
-
-    -- ตัดกล้องออกด้วย เกมยิงปืนมักเก็บ viewmodel ไว้ใต้ Camera
-    local filter = { cam }
-    if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
-    if targetCharacter then table.insert(filter, targetCharacter) end
-
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.IgnoreWater = true
-
-    local visible = false
-    local blocker = nil
-    local origin = cam.CFrame.Position
-    local goal = targetPart.Position
-
-    for _ = 1, 8 do
-        params.FilterDescendantsInstances = filter
-        local direction = goal - origin
-        if direction.Magnitude < 0.05 then
-            visible = true
-            break
-        end
-
-        local ok, result = internalRaycast(origin, direction, params)
-        if not ok then break end
-        if not result then
-            visible = true
-            break
-        end
-
-        local hit = result.Instance
-        if partBlocks(hit) then
-            blocker = hit
-            break
-        end
-        -- ชิ้นที่ไม่บัง: ใส่ filter แล้วยิงจากจุดเดิมใหม่
-        table.insert(filter, hit)
-    end
-
-    visCache[targetPart] = visible
-
-    if WallDebug then
-        local now = os.clock()
-        local last = wallDebugLast[targetPart]
-        if not last or last.v ~= visible or now - last.t > 1 then
-            wallDebugLast[targetPart] = { v = visible, t = now }
-            if visible then
-                print("[WallCheck] เห็น  : " .. targetPart:GetFullName())
-            elseif blocker then
-                print(string.format(
-                    "[WallCheck] บัง   : %s | ตัวบัง = %s [%s] Transparency=%.2f CanCollide=%s CanQuery=%s",
-                    targetPart:GetFullName(), blocker:GetFullName(), blocker.ClassName,
-                    blocker.Transparency, tostring(blocker.CanCollide), tostring(blocker.CanQuery)))
-            else
-                print("[WallCheck] บัง   : " .. targetPart:GetFullName() .. " | ไม่ทราบตัวบัง (เรย์ซ้อนเกิน 8 ชั้น หรือ error)")
-            end
-        end
-    end
-
-    return visible
-end
-
---// ==========================================
---// หน้าต่างหลัก (LarbUI-v2)
---// ==========================================
-local Window = UI:CreateWindow({
-    Title  = "Larb-HUB",
-    Icon   = "rbxassetid://116768445874053",
-    Author = "I sus egg | my Ui",
-})
-
---// ==========================================
---// แท็บ 1 : Aimbot
---// ==========================================
-local TAB_ICON = "rbxassetid://138910179721392"
-local TabAim = Window:Tab({ Title = "Aimbot", Icon = TAB_ICON })
-
-local AimToggles  = TabAim:Section({ Title = "เปิด/ปิด" })
-local AimSettings = TabAim:Section({ Title = "ตั้งค่า" })
-
-local AIM_RENDER_NAME = "AimMasterUpdateLoop_Mobile"
-pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
-
-local AimNormalEnabled   = false
-local AimSmoothEnabled   = false
-local AimWallbangEnabled = false
-local AimTeamCheck       = true
-local AimFriendCheck     = true
-local AimLockedTarget    = nil
-local AimFOVRadius       = 100
-
-local AimTargetMode = 1 -- 1=หัว, 2=ลำตัว, 3=หัว/ลำตัว
-local AimTargetModeByName = { ["หัว"] = 1, ["ลำตัว"] = 2, ["หัว/ลำตัว"] = 3 }
-
-local AimHorizontalSmooth = 75
-local AimVerticalSmooth   = 75
-
-local AimFOVCircle = Instance.new("Frame")
-AimFOVCircle.Name = "AimFOVCircle"
-AimFOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-AimFOVCircle.BackgroundTransparency = 1
-AimFOVCircle.Size = UDim2.fromOffset(AimFOVRadius * 2, AimFOVRadius * 2)
-AimFOVCircle.Visible = false
-AimFOVCircle.Parent = ScreenGui
-Instance.new("UICorner", AimFOVCircle).CornerRadius = UDim.new(1, 0)
-local AimFOVStroke = Instance.new("UIStroke", AimFOVCircle)
-AimFOVStroke.Thickness = 2
-AimFOVStroke.Color = Color3.fromRGB(255, 85, 85)
-AimFOVStroke.Transparency = 0.2
-
-AimToggles:Toggle({
-    Title = "Aimbot ปกติ (ล็อกทันที)",
-    Default = false,
-    Callback = function(state) AimNormalEnabled = state end
-})
-
-AimToggles:Toggle({
-    Title = "Aimbot Smooth",
-    Default = false,
-    Callback = function(state) AimSmoothEnabled = state end
-})
-
-AimToggles:Toggle({
-    Title = "เล็งทะลุกำแพง",
-    Default = false,
-    Callback = function(state) AimWallbangEnabled = state end
-})
-
-AimToggles:Toggle({
-    Title = "ไม่เล็งทีมตัวเอง",
-    Default = true,
-    Callback = function(state) AimTeamCheck = state end
-})
-
-AimToggles:Toggle({
-    Title = "ไม่เล็งเพื่อน",
-    Default = true,
-    Callback = function(state) AimFriendCheck = state end
-})
-
-AimToggles:Toggle({
-    Title = "ดีบักเช็คกำแพง (ใช้กับ Aimbot + Silent Aim ดูผลที่ F9)",
-    Default = false,
-    Callback = function(state) WallDebug = state end
-})
-
-AimSettings:Dropdown({
-    Title = "ตำแหน่งล็อก",
-    Values = { "หัว", "ลำตัว", "หัว/ลำตัว" },
-    Default = "หัว",
-    Callback = function(option) AimTargetMode = AimTargetModeByName[option] or 1 end
-})
-
-AimSettings:Slider({
-    Title = "ขนาด FOV (เล็งปกติ)",
-    Min = 20, Max = 400, Default = 100, Step = 5, Suffix = "px",
-    Callback = function(value)
-        AimFOVRadius = value
-        AimFOVCircle.Size = UDim2.fromOffset(value * 2, value * 2)
-    end
-})
-
-AimSettings:Slider({
-    Title = "Smooth แนวนอน",
-    Min = 0, Max = 150, Default = 75,
-    Callback = function(value) AimHorizontalSmooth = value end
-})
-
-AimSettings:Slider({
-    Title = "Smooth แนวตั้ง",
-    Min = 0, Max = 150, Default = 75,
-    Callback = function(value) AimVerticalSmooth = value end
-})
-
---// ---------- ตรรกะเล็ง (Aimbot) ----------
-local function aimIsSameTeam(targetCharacter)
-    if not AimTeamCheck then return false end
-    local targetPlayer = Players:GetPlayerFromCharacter(targetCharacter)
-    return targetPlayer ~= nil and sameTeam(targetPlayer)
-end
-
-local function aimIsFriend(targetCharacter)
-    if not AimFriendCheck then return false end
-    local targetPlayer = Players:GetPlayerFromCharacter(targetCharacter)
-    return targetPlayer ~= nil and isFriend(targetPlayer)
-end
-
-local function aimGetPoint(character)
-    local head  = character:FindFirstChild("Head")
-    local torso = character:FindFirstChild("UpperTorso")
-        or character:FindFirstChild("Torso")
-        or character:FindFirstChild("HumanoidRootPart")
-
-    if AimTargetMode == 1 then
-        if head and raycastVisible(head, character, AimWallbangEnabled) then return head.Position end
-    elseif AimTargetMode == 2 then
-        if torso and raycastVisible(torso, character, AimWallbangEnabled) then return torso.Position end
-    elseif AimTargetMode == 3 then
-        if torso and raycastVisible(torso, character, AimWallbangEnabled) then return torso.Position end
-        if head and raycastVisible(head, character, AimWallbangEnabled) then return head.Position end
+-- Icons: a number, "123" or "rbxassetid://123" is an image asset.
+-- Anything else (e.g. a Lucide name like "bird") has no asset to load, so the
+-- first letter of the title is shown instead.
+local function parseAssetId(icon)
+    if type(icon) == "number" then return icon end
+    if type(icon) == "string" then
+        local id = icon:match("^rbxassetid://(%d+)$") or icon:match("^(%d+)$")
+        return id and tonumber(id) or nil
     end
     return nil
 end
 
-local function aimIsValidCharacter(character)
-    if not character or not character.Parent then return false end
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    local root = character:FindFirstChild("HumanoidRootPart")
-    if not humanoid or not root or humanoid.Health <= 0 then return false end
-    if aimIsSameTeam(character) then return false end
-    if aimIsFriend(character) then return false end
-    return aimGetPoint(character) ~= nil
-end
-
-local function aimGetScreenCenter()
-    local cam = Workspace.CurrentCamera
-    return Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-end
-
-local function aimGetClosestTarget()
-    local cam = Workspace.CurrentCamera
-    local closestCharacter = nil
-    local closestDistance = AimFOVRadius
-    local center = aimGetScreenCenter()
-
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and aimIsValidCharacter(player.Character) then
-            local aimPoint = aimGetPoint(player.Character)
-            if aimPoint then
-                local screenPosition, onScreen = cam:WorldToViewportPoint(aimPoint)
-                if onScreen then
-                    local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - center).Magnitude
-                    if distance < closestDistance then
-                        closestDistance = distance
-                        closestCharacter = player.Character
-                    end
-                end
-            end
-        end
-    end
-
-    return closestCharacter
-end
-
-local function aimParseSmooth(V)
-    local alpha = 0.15
-    local predFactor = 0
-
-    if V <= 25 then
-        alpha = 0.005 + (V / 25) * 0.035
-    elseif V <= 50 then
-        alpha = 0.04 + ((V - 25) / 25) * 0.11
-    elseif V <= 100 then
-        alpha = 0.15 + ((V - 50) / 50) * 0.85
-    elseif V <= 125 then
-        alpha = 0.14
-        predFactor = (V - 100) / 25
-    else
-        alpha = 0.14
-        predFactor = 1 + ((V - 125) / 25)
-    end
-
-    return alpha, predFactor
-end
-
-local function aimShortestAngle(current, target)
-    return (target - current + math.pi) % (math.pi * 2) - math.pi
-end
-
--- alpha เดิมถูกปรับไว้ที่ 60 FPS ให้ผลเท่ากันทุกเฟรมเรต
-local function alphaForDt(alpha, dt)
-    if alpha >= 1 then return 1 end
-    return 1 - (1 - alpha) ^ (math.clamp(dt, 0, 0.1) * 60)
-end
-
-RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
-    if not Alive or not ScreenGui or not ScreenGui.Parent then
-        RunService:UnbindFromRenderStep(AIM_RENDER_NAME)
-        return
-    end
-
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-
-    beginFrameCache()
-
-    local center = aimGetScreenCenter()
-    AimFOVCircle.Position = UDim2.fromOffset(center.X, center.Y)
-
-    local aimActive = AimNormalEnabled or AimSmoothEnabled
-    AimFOVCircle.Visible = aimActive
-    if not aimActive then
-        AimLockedTarget = nil
-        return
-    end
-
-    if AimLockedTarget then
-        local humanoid = AimLockedTarget:FindFirstChildOfClass("Humanoid")
-        if not AimLockedTarget.Parent or (humanoid and humanoid.Health <= 0) then
-            AimLockedTarget = nil
-        end
-    end
-
-    if AimLockedTarget then
-        local aimPoint = aimGetPoint(AimLockedTarget)
-        if aimPoint then
-            local screenPosition, onScreen = cam:WorldToViewportPoint(aimPoint)
-            if onScreen then
-                local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - center).Magnitude
-                if distance > AimFOVRadius then AimLockedTarget = nil end
-            else
-                AimLockedTarget = nil
-            end
+-- The ID may be an Image or a Decal asset; show the thumbnail first, then try
+-- to resolve the real texture if the executor supports GetObjects.
+local function applyAsset(img, id)
+    img.Image = ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(id)
+    task.spawn(function()
+        local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
+        if not ok or type(objs) ~= "table" or not objs[1] then return end
+        local o = objs[1]
+        local tex
+        if o:IsA("Decal") or o:IsA("Texture") then
+            tex = o.Texture
+        elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then
+            tex = o.Image
         else
-            AimLockedTarget = nil
+            local d = o:FindFirstChildWhichIsA("Decal", true)
+            if d then tex = d.Texture end
         end
-    end
-
-    if not AimLockedTarget then
-        AimLockedTarget = aimGetClosestTarget()
-    end
-
-    if AimLockedTarget then
-        local aimPoint = aimGetPoint(AimLockedTarget)
-        if aimPoint then
-            local currentCFrame = cam.CFrame
-            local rootPart = AimLockedTarget:FindFirstChild("HumanoidRootPart")
-            local targetVelocity = rootPart and (rootPart.AssemblyLinearVelocity or rootPart.Velocity) or Vector3.new(0, 0, 0)
-
-            local alphaX, predX = aimParseSmooth(AimHorizontalSmooth)
-            local alphaY, predY = aimParseSmooth(AimVerticalSmooth)
-
-            if AimNormalEnabled then
-                alphaX, alphaY = 1, 1
-                predX, predY = 0, 0
-            else
-                alphaX = alphaForDt(alphaX, dt)
-                alphaY = alphaForDt(alphaY, dt)
-            end
-
-            local finalAimPosition = Vector3.new(
-                aimPoint.X + (targetVelocity.X * predX * 0.22),
-                aimPoint.Y + (targetVelocity.Y * predY * 0.22),
-                aimPoint.Z + (targetVelocity.Z * predX * 0.22)
-            )
-
-            local targetLookCFrame = CFrame.lookAt(currentCFrame.Position, finalAimPosition)
-            local currentX, currentY = currentCFrame:ToEulerAnglesYXZ()
-            local targetX, targetY   = targetLookCFrame:ToEulerAnglesYXZ()
-
-            local nextX = currentX + aimShortestAngle(currentX, targetX) * alphaY
-            local nextY = currentY + aimShortestAngle(currentY, targetY) * alphaX
-
-            cam.CFrame = CFrame.new(currentCFrame.Position) * CFrame.fromEulerAnglesYXZ(nextX, nextY, 0)
-        end
-    end
-end)
-table.insert(Cleanup.steps, AIM_RENDER_NAME)
-
---// ==========================================
---// แท็บ 2 : Silent Aim (แยกจาก Aimbot)
---// ต้องใช้ executor ที่มี hookmetamethod, newcclosure, checkcaller, getnamecallmethod
---// วง FOV / เส้น ต้องใช้ Drawing เพิ่ม
---// ==========================================
-local TabSilent = Window:Tab({ Title = "Silent Aim", Icon = TAB_ICON })
-
-local SilentToggles  = TabSilent:Section({ Title = "เปิด/ปิด" })
-local SilentSettings = TabSilent:Section({ Title = "ตั้งค่า" })
-
-local function silentExists(name)
-    local ok, found = pcall(function()
-        if getgenv and getgenv()[name] ~= nil then return true end
-        return getfenv()[name] ~= nil
+        if tex and tex ~= "" and img.Parent then img.Image = tex end
+        pcall(function() o:Destroy() end)
     end)
-    return ok and found == true
 end
 
-local SilentHooksOK = true
-for _, name in ipairs({ "hookmetamethod", "newcclosure", "checkcaller", "getnamecallmethod" }) do
-    if not silentExists(name) then
-        SilentHooksOK = false
-        warn("[SilentAim] executor ไม่รองรับ: " .. name)
+local function firstChar(s)
+    s = tostring(s or "?")
+    if s == "" then return "?" end
+    local nxt = utf8.offset(s, 2)
+    return string.upper(nxt and s:sub(1, nxt - 1) or s)
+end
+
+local function makeIcon(parent, icon, size, pos, fallback, textSize)
+    local id = parseAssetId(icon)
+    if id then
+        local img = new("ImageLabel", { Size = size, Position = pos, BackgroundTransparency = 1,
+            ScaleType = Enum.ScaleType.Fit }, parent)
+        applyAsset(img, id)
+        return img
     end
+    local t = label(parent, fallback, textSize or 15, Theme.Dim, pos, size)
+    t.Font = Enum.Font.GothamBold
+    t.TextXAlignment = Enum.TextXAlignment.Center
+    return t
 end
 
-local SilentDrawingOK = silentExists("Drawing")
-if not SilentDrawingOK then
-    warn("[SilentAim] executor ไม่รองรับ Drawing: วง FOV และเส้นจะไม่แสดง (ตัว Silent Aim ยังทำงานได้)")
-end
-
--- state ที่ hook อ่านตอนรัน hook ลงครั้งเดียวแล้ว state นี้ถูกสลับตามรอบรัน
-SilentState.Target = nil
-SilentState.Mouse  = LocalPlayer:GetMouse()
-
-local SilentConfig = {
-    Enabled     = false,
-    ShowFov     = false,
-    ShowLine    = false,
-    FovRadius   = 150,
-    AimPart     = "Head",
-    TeamCheck   = false,
-    FriendCheck = false,
-    Wallbang    = false, -- false = เช็คกำแพงจริง, true = ทะลุกำแพงได้
-    Segments    = 48,
-}
-
-local SilentFovLines = {}
-local SilentTracer = nil
-local SilentFovShown = false
-
-if SilentDrawingOK then
-    local okDraw, errDraw = pcall(function()
-        for i = 1, SilentConfig.Segments do
-            local line = Drawing.new("Line")
-            line.Thickness = 1.5
-            line.Color     = Color3.fromRGB(255, 255, 255)
-            line.Visible   = false
-            SilentFovLines[i] = line
-            table.insert(Cleanup.drawings, line)
-        end
-        SilentTracer = Drawing.new("Line")
-        SilentTracer.Thickness = 2
-        SilentTracer.Color     = Color3.fromRGB(255, 60, 60)
-        SilentTracer.Visible   = false
-        table.insert(Cleanup.drawings, SilentTracer)
-    end)
-    if not okDraw then
-        SilentDrawingOK = false
-        warn("[SilentAim] สร้าง Drawing ไม่ได้: " .. tostring(errDraw))
-    end
-end
-
-local function silentSetFovVisible(v)
-    if SilentFovShown == v then return end
-    SilentFovShown = v
-    for _, line in ipairs(SilentFovLines) do line.Visible = v end
-end
-
-local function silentUpdateFovCircle(center)
-    local n, r = #SilentFovLines, SilentConfig.FovRadius
-    for i = 1, n do
-        local a1 = ((i - 1) / n) * math.pi * 2
-        local a2 = (i / n) * math.pi * 2
-        SilentFovLines[i].From = center + Vector2.new(math.cos(a1), math.sin(a1)) * r
-        SilentFovLines[i].To   = center + Vector2.new(math.cos(a2), math.sin(a2)) * r
-    end
-end
-
-local function silentIsValid(p)
-    if p == LocalPlayer then return false end
-    if SilentConfig.TeamCheck and sameTeam(p) then return false end
-    if SilentConfig.FriendCheck and isFriend(p) then return false end
-
-    local char = p.Character
-    if not char then return false end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return false end
-
-    local part = char:FindFirstChild(SilentConfig.AimPart)
-    if not part then return false end
-
-    return raycastVisible(part, char, SilentConfig.Wallbang)
-end
-
-local function silentGetTarget(cam, center)
-    local best, bestDist = nil, SilentConfig.FovRadius
-    for _, p in ipairs(Players:GetPlayers()) do
-        if silentIsValid(p) then
-            local part = p.Character[SilentConfig.AimPart]
-            local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
-            if onScreen and screenPos.Z > 0 then
-                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-                if dist <= bestDist then
-                    best, bestDist = part, dist
-                end
-            end
-        end
-    end
-    return best
-end
-
-track(RunService.RenderStepped:Connect(function()
-    local cam = Workspace.CurrentCamera
-    if not cam then
-        SilentState.Target = nil
-        return
-    end
-
-    beginFrameCache()
-
-    -- แคชให้ hook ใช้ ใน hook ห้ามเรียกเมธอดแบบ ":" เด็ดขาด
-    SilentState.CamPos  = cam.CFrame.Position
-    SilentState.Wallbang = SilentConfig.Wallbang
-    SilentState.CamLook = cam.CFrame.LookVector
-    local ch = LocalPlayer.Character
-    local hd = ch and ch:FindFirstChild("Head")
-    SilentState.HeadPos = hd and hd.Position or nil
-
-    local vp = cam.ViewportSize
-    local center = Vector2.new(vp.X / 2, vp.Y / 2)
-    local active = SilentConfig.Enabled
-
-    SilentState.Target = active and silentGetTarget(cam, center) or nil
-
-    if SilentDrawingOK then
-        if active and SilentConfig.ShowFov then
-            silentUpdateFovCircle(center)
-            silentSetFovVisible(true)
-        else
-            silentSetFovVisible(false)
-        end
-
-        if active and SilentConfig.ShowLine and SilentState.Target then
-            local sp = cam:WorldToViewportPoint(SilentState.Target.Position)
-            SilentTracer.From    = center
-            SilentTracer.To      = Vector2.new(sp.X, sp.Y)
-            SilentTracer.Visible = true
-        elseif SilentTracer then
-            SilentTracer.Visible = false
-        end
-    end
-end))
-
---// ---------- Hook (ลงครั้งเดียวต่อเซสชัน รันซ้ำไม่ซ้อน) ----------
--- ดัดเฉพาะเรย์ที่ต้นทางใกล้ตัวเรา และพุ่งไปทางที่กล้องมอง
--- เรย์กล้อง/เช็คพื้นของเกมจะไม่โดนดัด (ฮิวริสติก ยังไม่ได้ทดสอบกับเกมจริง)
-local function silentRayIsShot(S, origin, direction)
-    local mag = direction.Magnitude
-    local look, camPos = S.CamLook, S.CamPos
-    if mag < 1e-3 or not look or not camPos then return false end
-
-    -- dot คิดมือ ไม่ใช้ :Dot() เพราะจะทับชื่อ namecall
-    local dot = (direction.X * look.X + direction.Y * look.Y + direction.Z * look.Z) / mag
-    if dot < 0.9 then return false end
-
-    if (origin - camPos).Magnitude <= 15 then return true end
-    local head = S.HeadPos
-    return head ~= nil and (origin - head).Magnitude <= 15
-end
-
-if SilentHooksOK then
-    if not G.LarbIndexHooked then
-        local oldIndex
-        local okIndex, errIndex = pcall(function()
-            oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-                local S = G.LarbSilentState
-                if S and S.Target and self == S.Mouse and not checkcaller() then
-                    if key == "Hit" then
-                        return S.Target.CFrame
-                    elseif key == "Target" then
-                        return S.Target
-                    end
-                end
-                return oldIndex(self, key)
-            end))
-        end)
-        if okIndex then
-            G.LarbIndexHooked = true
-        else
-            warn("[SilentAim] hook __index พัง: " .. tostring(errIndex))
-        end
-    end
-
-    if not G.LarbNamecallHooked then
-        local oldNamecall
-        local setNc = setnamecallmethod or function() end
-
-        local okNc, errNc = pcall(function()
-            oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                local method = getnamecallmethod()
-                local S = G.LarbSilentState
-                local target = S and S.Target
-
-                if target and self == Workspace and not S.InRay and not checkcaller() then
-                    if method == "Raycast" then
-                        local origin, dir = ...
-                        if typeof(origin) == "Vector3" and typeof(dir) == "Vector3"
-                            and silentRayIsShot(S, origin, dir) then
-                            local toTarget = target.Position - origin
-                            if toTarget.Magnitude > 0 then
-                                local args = table.pack(...)
-                                args[2] = toTarget.Unit * dir.Magnitude
-
-                                if S.Wallbang and target.Parent then
-                                    -- เรย์ชนได้แค่ตัวละครเป้า กำแพงทุกชิ้นถูกข้าม
-                                    local orig = args[3]
-                                    local p = RaycastParams.new()
-                                    p.FilterType = Enum.RaycastFilterType.Include
-                                    p.FilterDescendantsInstances = { target.Parent }
-                                    if typeof(orig) == "RaycastParams" then
-                                        p.IgnoreWater = orig.IgnoreWater
-                                        p.CollisionGroup = orig.CollisionGroup
-                                    end
-                                    args[3] = p
-                                    if args.n < 3 then args.n = 3 end
-                                end
-
-                                setNc(method)
-                                return oldNamecall(self, table.unpack(args, 1, args.n))
-                            end
-                        end
-
-                    elseif method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" then
-                        local ray = ...
-                        if typeof(ray) == "Ray" and silentRayIsShot(S, ray.Origin, ray.Direction) then
-                            local toTarget = target.Position - ray.Origin
-                            if toTarget.Magnitude > 0 then
-                                local newRay = Ray.new(ray.Origin, toTarget.Unit * ray.Direction.Magnitude)
-
-                                if S.Wallbang and target.Parent then
-                                    -- ใช้เวอร์ชัน Whitelist: ชนได้แค่ตัวละครเป้า
-                                    setNc("FindPartOnRayWithWhitelist")
-                                    return oldNamecall(self, newRay, { target.Parent })
-                                end
-
-                                local args = table.pack(...)
-                                args[1] = newRay
-                                setNc(method)
-                                return oldNamecall(self, table.unpack(args, 1, args.n))
-                            end
-                        end
-                    end
-                end
-
-                -- ทุกทางที่ไม่ดัดเรย์ ต้องคืนชื่อเมธอดก่อนส่งต่อ
-                setNc(method)
-                return oldNamecall(self, ...)
-            end))
-        end)
-        if okNc then
-            G.LarbNamecallHooked = true
-        else
-            warn("[SilentAim] hook __namecall พัง: " .. tostring(errNc))
-        end
-    end
-end
-
---// ---------- UI แท็บ Silent Aim ----------
-SilentToggles:Toggle({
-    Title = "Silent Aim",
-    Default = false,
-    Callback = function(state)
-        if state and not SilentHooksOK then
-            warn("[SilentAim] executor นี้ไม่รองรับ hook ที่จำเป็น เปิดไปก็ไม่ทำงาน")
-        end
-        SilentConfig.Enabled = state
-    end
-})
-
-SilentToggles:Toggle({
-    Title = "แสดงวง FOV",
-    Default = false,
-    Callback = function(state) SilentConfig.ShowFov = state end
-})
-
-SilentToggles:Toggle({
-    Title = "แสดงเส้นบอกเป้า",
-    Default = false,
-    Callback = function(state) SilentConfig.ShowLine = state end
-})
-
-SilentToggles:Toggle({
-    Title = "ไม่เล็งทีมตัวเอง",
-    Default = false,
-    Callback = function(state) SilentConfig.TeamCheck = state end
-})
-
-SilentToggles:Toggle({
-    Title = "ไม่เล็งเพื่อน",
-    Default = false,
-    Callback = function(state) SilentConfig.FriendCheck = state end
-})
-
-SilentToggles:Toggle({
-    Title = "เล็งทะลุกำแพง (ยิงทะลุจริง)",
-    Default = false,
-    Callback = function(state) SilentConfig.Wallbang = state end
-})
-
-SilentSettings:Dropdown({
-    Title = "ตำแหน่งเป้า",
-    Values = { "Head", "HumanoidRootPart" },
-    Default = "Head",
-    Callback = function(option) SilentConfig.AimPart = option end
-})
-
-SilentSettings:Slider({
-    Title = "ขนาด FOV",
-    Min = 20, Max = 400, Default = 150, Step = 5, Suffix = "px",
-    Callback = function(value) SilentConfig.FovRadius = value end
-})
-
---// ==========================================
---// แท็บ 3 : ESP
---// ==========================================
-local TabESP = Window:Tab({ Title = "ESP", Icon = TAB_ICON })
-local ESPToggles  = TabESP:Section({ Title = "เปิด/ปิด" })
-local ESPSettings = TabESP:Section({ Title = "ตั้งค่า" })
-
-local ESP_RENDER_NAME = "ESPUpdateLoop_Mobile"
-pcall(function() RunService:UnbindFromRenderStep(ESP_RENDER_NAME) end)
-
-local ESP_Normal    = false
-local ESP_Highlight = false
-local ESP_Dot       = false
-local ESP_Health    = false
-local Dot_OffsetX   = 0
-local Dot_OffsetY   = 0
-local Dot_Size      = 4
-
-local ESPDot = Instance.new("Frame")
-ESPDot.Name = "CenterDotUI"
-ESPDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-ESPDot.Size = UDim2.fromOffset(Dot_Size, Dot_Size)
-ESPDot.AnchorPoint = Vector2.new(0.5, 0.5)
-ESPDot.Visible = false
-ESPDot.ZIndex = 100
-ESPDot.Parent = ScreenGui
-Instance.new("UICorner", ESPDot).CornerRadius = UDim.new(1, 0)
-
-local HighlightCache = {}
-local HealthBarCache = {}
-
-ESPToggles:Toggle({
-    Title = "ESP ตามสีทีม",
-    Default = false,
-    Callback = function(state) ESP_Normal = state end
-})
-
-ESPToggles:Toggle({
-    Title = "เล็งแล้วไฮไลท์ม่วงเข้ม (ต้องเปิดจุดเล็งด้วย)",
-    Default = false,
-    Callback = function(state) ESP_Highlight = state end
-})
-
-ESPToggles:Toggle({
-    Title = "หลอดเลือด HP ข้างตัว",
-    Default = false,
-    Callback = function(state) ESP_Health = state end
-})
-
-ESPToggles:Toggle({
-    Title = "จุดเล็ง",
-    Default = false,
-    Callback = function(state) ESP_Dot = state end
-})
-
-ESPSettings:Slider({
-    Title = "จุดเล็ง แกน X",
-    Min = -200, Max = 200, Default = 0,
-    Callback = function(value) Dot_OffsetX = value end
-})
-
-ESPSettings:Slider({
-    Title = "จุดเล็ง แกน Y",
-    Min = -200, Max = 200, Default = 0,
-    Callback = function(value) Dot_OffsetY = value end
-})
-
-ESPSettings:Slider({
-    Title = "ขนาดจุดเล็ง",
-    Min = 0, Max = 100, Default = 4,
-    Callback = function(value) Dot_Size = value end
-})
-
-local function ManageESP()
-    local Camera = Workspace.CurrentCamera
-    if not Camera then return end
-
-    if ESP_Dot then
-        ESPDot.Visible = true
-        ESPDot.Size = UDim2.fromOffset(Dot_Size, Dot_Size)
-        ESPDot.Position = UDim2.fromOffset(
-            (Camera.ViewportSize.X / 2) + Dot_OffsetX,
-            (Camera.ViewportSize.Y / 2) + Dot_OffsetY
-        )
+local function tintIcon(ic, on)
+    if ic:IsA("ImageLabel") then
+        ic.ImageColor3 = on and Color3.new(1, 1, 1) or Color3.fromRGB(150, 150, 150)
     else
-        ESPDot.Visible = false
+        ic.TextColor3 = on and Theme.Text or Theme.Dim
+    end
+end
+
+----------------------------------------------------------------- window
+function Lib:CreateWindow(opts)
+    opts = opts or {}
+    if activeWindow then activeWindow:Destroy() end
+
+    local cfg = {}
+    for k, v in pairs(DEFAULTS) do cfg[k] = v end
+    for k, v in pairs(opts) do cfg[k] = v end
+    local TB = {}
+    for k, v in pairs(DEFAULTS.ToggleBtn) do TB[k] = v end
+    if type(opts.ToggleBtn) == "table" then
+        for k, v in pairs(opts.ToggleBtn) do TB[k] = v end
     end
 
-    local hoveredCharacter = nil
-    if ESP_Highlight and ESP_Dot then
-        local dotX = (Camera.ViewportSize.X / 2) + Dot_OffsetX
-        local dotY = (Camera.ViewportSize.Y / 2) + Dot_OffsetY
-        local ray = Camera:ViewportPointToRay(dotX, dotY)
+    local W = { Flags = Lib.Flags }
+    local Connections = {}
+    local function connect(signal, fn)
+        local c = signal:Connect(fn)
+        table.insert(Connections, c)
+        return c
+    end
 
-        local filter = { ScreenGui }
-        if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
-
-        local params = RaycastParams.new()
-        params.FilterDescendantsInstances = filter
-        params.FilterType = Enum.RaycastFilterType.Exclude
-
-        local okRay, result = internalRaycast(ray.Origin, ray.Direction * 1000, params)
-        if not okRay then result = nil end
-        if result and result.Instance then
-            local model = result.Instance:FindFirstAncestorOfClass("Model")
-            local hum = model and model:FindFirstChildOfClass("Humanoid")
-            if model and Players:GetPlayerFromCharacter(model) and hum and hum.Health > 0 then
-                hoveredCharacter = model
-            end
+    local function emit(o, v)
+        if o.Flag then Lib.Flags[o.Flag] = v end
+        if o.Callback then
+            local ok, err = pcall(o.Callback, v)
+            if not ok then warn("[LarbUI] callback error ('" .. tostring(o.Title) .. "'): " .. tostring(err)) end
         end
     end
 
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer then
-            local char = p.Character
-            local hum  = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+    ------------------------------------------------------------- root
+    local SB = cfg.SidebarW
+    local guiParent = (gethui and gethui()) or CoreGui
 
-            if char and hum and hrp and hum.Health > 0 then
-                local isHovered = (char == hoveredCharacter)
-                if ESP_Normal or (isHovered and ESP_Highlight) then
-                    local hl = HighlightCache[char]
-                    if not hl then
-                        hl = Instance.new("Highlight")
-                        hl.Parent = ScreenGui
-                        HighlightCache[char] = hl
-                    end
-                    hl.Adornee = char
+    local oldGui = guiParent:FindFirstChild("CCUI")
+    if oldGui then oldGui:Destroy() end
+    local oldBlur = Lighting:FindFirstChild("CCBlur")
+    if oldBlur then oldBlur:Destroy() end
 
-                    if isHovered then
-                        hl.FillColor = Color3.fromRGB(90, 0, 140)
-                        hl.OutlineColor = Color3.fromRGB(180, 50, 255)
-                        hl.FillTransparency = 0.35
-                        hl.OutlineTransparency = 0
-                    else
-                        local teamColor = p.Team and p.TeamColor.Color or Color3.fromRGB(255, 255, 255)
-                        hl.FillColor = teamColor
-                        hl.OutlineColor = teamColor
-                        hl.FillTransparency = 0.6
-                        hl.OutlineTransparency = 0.2
-                    end
-                elseif HighlightCache[char] then
-                    HighlightCache[char]:Destroy()
-                    HighlightCache[char] = nil
+    local ScreenGui = new("ScreenGui", { Name = "CCUI", ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true }, guiParent)
+    local Blur = new("BlurEffect", { Name = "CCBlur", Size = 0 }, Lighting)
+
+    local function screenSize()
+        local s = ScreenGui.AbsoluteSize
+        if s.X < 10 or s.Y < 10 then s = workspace.CurrentCamera.ViewportSize end
+        return s
+    end
+
+    local vp = screenSize()
+    local scale = math.min(1, (vp.X - 40) / cfg.Size.X, (vp.Y - cfg.TopMargin) / cfg.Size.Y)
+    scale = math.max(scale, 0.3)
+    local yShift = (vp.Y < 600) and (cfg.TopMargin / 2 - 10) or 0
+
+    local Main = new("Frame", {
+        Size = UDim2.fromOffset(cfg.Size.X, cfg.Size.Y),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, yShift),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BackgroundTransparency = cfg.Transparency,
+        BorderSizePixel = 0,
+    }, ScreenGui)
+    round(Main, 10); stroke(Main, Theme.Stroke, 0.25)
+    new("UIGradient", { Color = ColorSequence.new(Theme.GradTop, Theme.GradBottom), Rotation = 65 }, Main)
+    new("UIScale", { Scale = scale }, Main)
+
+    local function setOpen(open)
+        Main.Visible = open
+        tween(Blur, { Size = open and cfg.Blur or 0 }, 0.25)
+    end
+
+    local Sidebar = new("Frame", { Size = UDim2.new(0, SB, 1, 0),
+        BackgroundTransparency = 1, BorderSizePixel = 0 }, Main)
+    line(Sidebar, UDim2.new(0, 1, 1, 0), UDim2.new(1, -1, 0, 0))
+
+    local Header = new("Frame", { Size = UDim2.new(1, -SB, 0, 40), Position = UDim2.new(0, SB, 0, 0),
+        BackgroundTransparency = 1 }, Main)
+    line(Header, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, 0))
+    local HeaderTitle = label(Header, "", 13, Theme.Dim, UDim2.new(0, 16, 0, 0), UDim2.new(1, -90, 1, 0))
+
+    -- plain ASCII glyphs only: Gotham renders symbol characters as empty boxes
+    local function headerButton(offsetX, text)
+        local b = new("TextButton", { Size = UDim2.fromOffset(26, 26), AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, offsetX, 0.5, 0), BackgroundColor3 = Theme.Item,
+            BackgroundTransparency = Alpha.Item, Text = text, TextColor3 = Theme.Dim, TextSize = 13,
+            Font = Enum.Font.GothamBold, AutoButtonColor = false }, Header)
+        round(b, 6); stroke(b)
+        return b
+    end
+    local HideBtn   = headerButton(-44, "-")
+    local UnloadBtn = headerButton(-10, "X")
+
+    makeIcon(Sidebar, cfg.Icon, UDim2.fromOffset(30, 30), UDim2.fromOffset(14, 10), firstChar(cfg.Title), 18)
+    label(Sidebar, cfg.Title, 15, Theme.Text, UDim2.new(0, 16, 0, 46),
+        UDim2.new(1, -24, 0, 20)).Font = Enum.Font.GothamBold
+    label(Sidebar, cfg.Author or "", 9, Theme.Dim, UDim2.new(0, 16, 0, 66), UDim2.new(1, -24, 0, 14))
+    line(Sidebar, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 0, 90))
+
+    local TabList = new("Frame", { Size = UDim2.new(1, -20, 1, -170), Position = UDim2.new(0, 10, 0, 98),
+        BackgroundTransparency = 1 }, Sidebar)
+    new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, TabList)
+
+    local Content = new("Frame", { Size = UDim2.new(1, -SB, 1, -41), Position = UDim2.new(0, SB, 0, 41),
+        BackgroundTransparency = 1, ClipsDescendants = true }, Main)
+    local placeholder = label(Content, "no tabs yet", 13, Theme.Dim)
+    placeholder.TextXAlignment = Enum.TextXAlignment.Center
+
+    -- profile
+    do
+        line(Sidebar, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -62))
+        local avatar = new("ImageLabel", { Size = UDim2.fromOffset(34, 34), Position = UDim2.new(0, 14, 1, -50),
+            BackgroundColor3 = Theme.Item, BackgroundTransparency = Alpha.Item, BorderSizePixel = 0 }, Sidebar)
+        round(avatar, 17)
+        task.spawn(function()
+            local ok, img = pcall(Players.GetUserThumbnailAsync, Players, LocalPlayer.UserId,
+                Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+            if ok and avatar.Parent then avatar.Image = img end
+        end)
+        label(Sidebar, LocalPlayer.DisplayName, 12, Theme.Text, UDim2.new(0, 56, 1, -50),
+            UDim2.new(1, -62, 0, 16)).Font = Enum.Font.GothamBold
+        label(Sidebar, "@" .. LocalPlayer.Name, 10, Theme.Dim, UDim2.new(0, 56, 1, -33), UDim2.new(1, -62, 0, 14))
+    end
+
+    ------------------------------------------------------------- elements
+    local function makeRow(parent)
+        return new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1 }, parent)
+    end
+
+    -- adds Toggle / Slider / Button / Label / Dropdown to `obj`;
+    -- getParent() returns the group frame the rows go into.
+    local function attachElements(obj, getParent)
+
+        function obj:Toggle(o)
+            o = o or {}
+            local row = makeRow(getParent())
+            label(row, o.Title or "Toggle", 13, Theme.Text, UDim2.new(), UDim2.new(1, -56, 1, 0))
+            local pill = new("TextButton", { Size = UDim2.fromOffset(44, 22), AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, 0, 0.5, 0), Text = "", AutoButtonColor = false,
+                BackgroundColor3 = Theme.Off }, row)
+            round(pill, 11)
+            local knob = new("Frame", { Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Theme.Knob, BorderSizePixel = 0 }, pill)
+            round(knob, 8)
+
+            local initial = o.Default
+            if initial == nil then initial = o.Value end
+            local state = initial == true
+            local function render(animate)
+                local t = animate and 0.15 or 0
+                tween(pill, { BackgroundColor3 = state and Theme.On or Theme.Off }, t)
+                tween(knob, { Position = state and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+                              BackgroundColor3 = state and Theme.Knob or Theme.KnobOff }, t)
+            end
+            render(false)
+            if o.Flag then Lib.Flags[o.Flag] = state end
+
+            local item = {}
+            function item:Get() return state end
+            function item:Set(v)
+                state = v and true or false
+                render(true)
+                emit(o, state)
+            end
+            connect(pill.MouseButton1Click, function() item:Set(not state) end)
+            return item
+        end
+
+        function obj:Slider(o)
+            o = o or {}
+            local range = type(o.Value) == "table" and o.Value or o
+            local min  = range.Min or o.Min or 0
+            local max  = range.Max or o.Max or 100
+            local step = o.Step or 1
+            local value = math.clamp(range.Default or o.Default or min, min, max)
+
+            local row = makeRow(getParent())
+            label(row, o.Title or "Slider", 13, Theme.Text, UDim2.new(), UDim2.new(0.45, 0, 1, 0))
+
+            local box = new("TextBox", { Size = UDim2.fromOffset(46, 22), AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = Theme.Item,
+                BackgroundTransparency = Alpha.Item, TextColor3 = Theme.Text,
+                Font = Enum.Font.GothamMedium, TextSize = 12, ClearTextOnFocus = false, Text = "" }, row)
+            round(box, 6); stroke(box)
+
+            local hit = new("TextButton", { Size = UDim2.new(0.4, 0, 0, 22), AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -56, 0.5, 0), BackgroundTransparency = 1, Text = "" }, row)
+            local track = new("Frame", { Size = UDim2.new(1, -12, 0, 4), AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 6, 0.5, 0), BackgroundColor3 = Theme.Off, BorderSizePixel = 0 }, hit)
+            round(track, 2)
+            local fill = new("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = Theme.On,
+                BorderSizePixel = 0 }, track)
+            round(fill, 2)
+            local knob = new("Frame", { Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = Theme.Knob, BorderSizePixel = 0 }, track)
+            round(knob, 6)
+
+            local function render()
+                local a = (value - min) / math.max(max - min, 1)   -- guard: max == min
+                fill.Size = UDim2.new(a, 0, 1, 0)
+                knob.Position = UDim2.new(a, 0, 0.5, 0)
+                box.Text = tostring(value) .. (o.Suffix or "")
+            end
+            local function commit(v)
+                v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
+                local changed = v ~= value
+                value = v
+                render()
+                if changed then emit(o, value) end
+            end
+            render()
+            if o.Flag then Lib.Flags[o.Flag] = value end
+
+            local dragging = false
+            local function fromX(x)
+                local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+                commit(min + (max - min) * a)
+            end
+            connect(hit.InputBegan, function(i)
+                if isPointer(i) then dragging = true; fromX(i.Position.X) end
+            end)
+            connect(UIS.InputChanged, function(i)
+                if dragging and isMove(i) then fromX(i.Position.X) end
+            end)
+            connect(UIS.InputEnded, function(i)
+                if isPointer(i) then dragging = false end
+            end)
+            connect(box.FocusLost, function()
+                local n = tonumber((box.Text:gsub("[^%d%.%-]", "")))
+                if n then commit(n) else render() end
+            end)
+
+            local item = {}
+            function item:Get() return value end
+            function item:Set(v) if tonumber(v) then commit(tonumber(v)) end end
+            return item
+        end
+
+        function obj:Button(o)
+            o = o or {}
+            local btn = new("TextButton", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Theme.Item,
+                BackgroundTransparency = Alpha.Item, Text = "", AutoButtonColor = false }, getParent())
+            round(btn, 8); stroke(btn)
+            local lbl = label(btn, o.Title or "Button", 13, Theme.Text, UDim2.new(0, 12, 0, 0), UDim2.new(1, -24, 1, 0))
+            connect(btn.MouseButton1Click, function()
+                if o.Callback then
+                    local ok, err = pcall(o.Callback)
+                    if not ok then warn("[LarbUI] button error ('" .. tostring(o.Title) .. "'): " .. tostring(err)) end
                 end
+            end)
+            local item = {}
+            function item:SetTitle(t) lbl.Text = tostring(t) end
+            return item
+        end
 
-                if ESP_Health then
-                    local hb = HealthBarCache[char]
-                    if not hb then
-                        hb = Instance.new("BillboardGui")
-                        hb.Name = "PlayerHealthBar_Modern"
-                        hb.AlwaysOnTop = true
-                        hb.Size = UDim2.new(0.35, 0, 5.2, 0)
-                        hb.StudsOffset = Vector3.new(2.5, 0, 0)
-                        hb.Adornee = hrp
-                        hb.Parent = ScreenGui
+        function obj:Label(o)
+            o = o or {}
+            local lbl = label(getParent(), o.Title or o.Text or "", 12, Theme.Dim, UDim2.new(), UDim2.new(1, 0, 0, 0))
+            lbl.AutomaticSize = Enum.AutomaticSize.Y
+            lbl.TextWrapped = true
+            local item = {}
+            function item:Set(t) lbl.Text = tostring(t) end
+            return item
+        end
 
-                        local bgFrame = Instance.new("Frame", hb)
-                        bgFrame.Name = "Background"
-                        bgFrame.Size = UDim2.new(1, 0, 1, 0)
-                        bgFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-                        bgFrame.BackgroundTransparency = 0.5
-                        bgFrame.BorderSizePixel = 0
-                        Instance.new("UICorner", bgFrame).CornerRadius = UDim.new(1, 0)
-
-                        local bgStroke = Instance.new("UIStroke", bgFrame)
-                        bgStroke.Thickness = 1.2
-                        bgStroke.Color = Color3.fromRGB(0, 0, 0)
-                        bgStroke.Transparency = 0.2
-
-                        local fillFrame = Instance.new("Frame", bgFrame)
-                        fillFrame.Name = "Fill"
-                        fillFrame.AnchorPoint = Vector2.new(0, 1)
-                        fillFrame.Position = UDim2.new(0, 0, 1, 0)
-                        fillFrame.BorderSizePixel = 0
-                        Instance.new("UICorner", fillFrame).CornerRadius = UDim.new(1, 0)
-
-                        HealthBarCache[char] = hb
-                    end
-
-                    local pct  = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-                    local fill = hb.Background.Fill
-                    fill.Size = UDim2.new(1, 0, pct, 0)
-
-                    if pct > 0.7 then
-                        fill.BackgroundColor3 = Color3.fromRGB(46, 204, 113)
-                    elseif pct > 0.4 then
-                        fill.BackgroundColor3 = Color3.fromRGB(241, 196, 15)
-                    elseif pct > 0.2 then
-                        fill.BackgroundColor3 = Color3.fromRGB(230, 126, 34)
-                    else
-                        fill.BackgroundColor3 = Color3.fromRGB(231, 76, 60)
-                    end
-                elseif HealthBarCache[char] then
-                    HealthBarCache[char]:Destroy()
-                    HealthBarCache[char] = nil
+        -- Values = { "a", "b" }; Multi = true gives an array back, otherwise a single value
+        function obj:Dropdown(o)
+            o = o or {}
+            local values = o.Values or {}
+            local multi = o.Multi == true
+            local selected = {}
+            if multi then
+                if type(o.Default) == "table" then
+                    for _, v in ipairs(o.Default) do selected[v] = true end
                 end
+            elseif o.Default ~= nil then
+                selected[o.Default] = true
+            end
+
+            local function value()
+                if multi then
+                    local out = {}
+                    for _, v in ipairs(values) do if selected[v] then table.insert(out, v) end end
+                    return out
+                end
+                for _, v in ipairs(values) do if selected[v] then return v end end
+                return nil
+            end
+            local function summary()
+                local v = value()
+                if multi then
+                    local names = {}
+                    for _, x in ipairs(v) do table.insert(names, tostring(x)) end
+                    return #names == 0 and "none" or table.concat(names, ", ")
+                end
+                return v ~= nil and tostring(v) or "none"
+            end
+
+            local holder = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1 }, getParent())
+            new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+
+            local btn = new("TextButton", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Theme.Item,
+                BackgroundTransparency = Alpha.Item, Text = "", AutoButtonColor = false, LayoutOrder = 1 }, holder)
+            round(btn, 8); stroke(btn)
+            label(btn, o.Title or "Dropdown", 13, Theme.Dim, UDim2.new(0, 12, 0, 0), UDim2.new(0.5, -12, 1, 0))
+            local valueLbl = label(btn, "", 12, Theme.Text, UDim2.new(0.5, 0, 0, 0), UDim2.new(0.5, -34, 1, 0))
+            valueLbl.TextXAlignment = Enum.TextXAlignment.Right
+            valueLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            local arrow = label(btn, "+", 14, Theme.Dim, UDim2.new(1, -30, 0, 0), UDim2.fromOffset(20, 30))
+            arrow.TextXAlignment = Enum.TextXAlignment.Center
+
+            local list = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1, Visible = false, LayoutOrder = 2 }, holder)
+            new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
+            new("UIPadding", { PaddingLeft = UDim.new(0, 10) }, list)
+
+            local marks = {}
+            local function renderAll()
+                for opt, mark in pairs(marks) do mark.Text = selected[opt] and "x" or "-" end
+                valueLbl.Text = summary()
+            end
+
+            for _, opt in ipairs(values) do
+                local b = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1,
+                    Text = "", AutoButtonColor = false }, list)
+                marks[opt] = label(b, "", 13, Theme.Text, UDim2.new(0, 0, 0, 0), UDim2.fromOffset(20, 26))
+                label(b, tostring(opt), 12, Theme.Text, UDim2.new(0, 24, 0, 0), UDim2.new(1, -24, 1, 0))
+                connect(b.MouseButton1Click, function()
+                    if multi then
+                        selected[opt] = not selected[opt]
+                    else
+                        selected = { [opt] = true }
+                        list.Visible = false
+                        arrow.Text = "+"
+                    end
+                    renderAll()
+                    emit(o, value())
+                end)
+            end
+            connect(btn.MouseButton1Click, function()
+                list.Visible = not list.Visible
+                arrow.Text = list.Visible and "-" or "+"
+            end)
+
+            renderAll()
+            if o.Flag then Lib.Flags[o.Flag] = value() end
+
+            local item = {}
+            function item:Get() return value() end
+            function item:Set(v)
+                selected = {}
+                if multi then
+                    if type(v) == "table" then for _, x in ipairs(v) do selected[x] = true end end
+                elseif v ~= nil then
+                    selected[v] = true
+                end
+                renderAll()
+                emit(o, value())
+            end
+            return item
+        end
+    end
+
+    ------------------------------------------------------------- tabs
+    local Tabs, tabCount, activeTab = {}, 0, nil
+
+    local function selectTab(tab)
+        activeTab = tab
+        HeaderTitle.Text = tab.title
+        for _, t in ipairs(Tabs) do
+            local on = (t == tab)
+            t.page.Visible = on
+            tween(t.btn, { BackgroundTransparency = on and Alpha.Item or 1 })
+            t.lbl.TextColor3 = on and Theme.Text or Theme.Dim
+            tintIcon(t.icon, on)
+        end
+    end
+
+    function W:Tab(o)
+        o = o or {}
+        local title = tostring(o.Title or "Tab")
+        tabCount += 1
+        placeholder.Visible = false
+
+        local btn = new("TextButton", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Item,
+            BackgroundTransparency = 1, Text = "", AutoButtonColor = false, LayoutOrder = tabCount }, TabList)
+        round(btn, 8)
+        local icon = makeIcon(btn, o.Icon, UDim2.fromOffset(18, 18), UDim2.new(0, 11, 0.5, -9),
+            firstChar(title), 14)
+        local lbl = label(btn, title, 13, Theme.Dim, UDim2.new(0, 38, 0, 0), UDim2.new(1, -42, 1, 0))
+
+        local page = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke,
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false }, Content)
+        local container = new("Frame", { Size = UDim2.new(1, -24, 0, 0), Position = UDim2.fromOffset(12, 12),
+            AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, page)
+        new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, container)
+        new("UIPadding", { PaddingBottom = UDim.new(0, 12) }, container)
+
+        local groupOrder = 0
+        local function newGroup(titleText)
+            groupOrder += 1
+            local g = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundColor3 = Theme.Panel, BackgroundTransparency = Alpha.Panel, BorderSizePixel = 0,
+                LayoutOrder = groupOrder }, container)
+            round(g, 8); stroke(g)
+            new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, g)
+            new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
+                PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14) }, g)
+            if titleText then
+                local t = label(g, tostring(titleText), 12, Theme.Dim, UDim2.new(), UDim2.new(1, 0, 0, 20))
+                t.Font = Enum.Font.GothamBold
+                t.LayoutOrder = -1
+            end
+            return g
+        end
+
+        local defaultGroup
+        local T = {}
+        attachElements(T, function()
+            if not defaultGroup then defaultGroup = newGroup(nil) end
+            return defaultGroup
+        end)
+
+        function T:Section(so)
+            so = so or {}
+            local g = newGroup(so.Title)
+            local S = {}
+            attachElements(S, function() return g end)
+            return S
+        end
+
+        -- vertical stack: Gap = spacing between rows, Panel = true draws a panel behind it
+        function T:VStack(vo)
+            vo = vo or {}
+            local parent
+            if vo.Panel then
+                parent = newGroup(vo.Title)
             else
-                if char and HighlightCache[char] then HighlightCache[char]:Destroy(); HighlightCache[char] = nil end
-                if char and HealthBarCache[char] then HealthBarCache[char]:Destroy(); HealthBarCache[char] = nil end
+                groupOrder += 1
+                parent = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                    BackgroundTransparency = 1, LayoutOrder = groupOrder }, container)
+                new("UIListLayout", { Padding = UDim.new(0, vo.Gap or 4),
+                    SortOrder = Enum.SortOrder.LayoutOrder }, parent)
             end
+            local S = {}
+            attachElements(S, function() return parent end)
+            return S
         end
+
+        local tab = { title = title, btn = btn, lbl = lbl, icon = icon, page = page }
+        table.insert(Tabs, tab)
+        tintIcon(icon, false)
+        connect(btn.MouseButton1Click, function() selectTab(tab) end)
+        if not activeTab then selectTab(tab) end
+        return T
     end
 
-    for char, hl in pairs(HighlightCache) do
-        if not char.Parent then hl:Destroy(); HighlightCache[char] = nil end
+    ------------------------------------------------------------- window behavior
+    -- drag both axes, clamped so the window never leaves the screen
+    local function windowMargins()
+        local s = screenSize()
+        local halfW = cfg.Size.X * scale / 2
+        local halfH = cfg.Size.Y * scale / 2
+        return math.max(s.X / 2 - halfW, 0), math.max(s.Y / 2 - halfH, 0)
     end
-    for char, hb in pairs(HealthBarCache) do
-        if not char.Parent then hb:Destroy(); HealthBarCache[char] = nil end
+
+    local dragging, dragStart, startPos = false, nil, nil
+    connect(Header.InputBegan, function(i)
+        if isPointer(i) then dragging, dragStart, startPos = true, i.Position, Main.Position end
+    end)
+    connect(UIS.InputChanged, function(i)
+        if dragging and isMove(i) then
+            local d = i.Position - dragStart
+            local mx, my = windowMargins()
+            Main.Position = UDim2.new(startPos.X.Scale, math.clamp(startPos.X.Offset + d.X, -mx, mx),
+                                      startPos.Y.Scale, math.clamp(startPos.Y.Offset + d.Y, -my, my))
+        end
+    end)
+    connect(UIS.InputEnded, function(i)
+        if isPointer(i) then dragging = false end
+    end)
+    connect(UIS.InputBegan, function(i, processed)
+        if not processed and i.KeyCode == cfg.ToggleKey then setOpen(not Main.Visible) end
+    end)
+    connect(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), function()
+        local mx, my = windowMargins()
+        local p = Main.Position
+        local x, y = math.clamp(p.X.Offset, -mx, mx), math.clamp(p.Y.Offset, -my, my)
+        if x ~= p.X.Offset or y ~= p.Y.Offset then
+            Main.Position = UDim2.new(p.X.Scale, x, p.Y.Scale, y)
+        end
+    end)
+
+    ------------------------------------------------------------- open/close button
+    -- bottom-left, drag vertical only, a barely-moving press is a tap
+    local Reopen = new("TextButton", {
+        Size = UDim2.fromOffset(TB.Size, TB.Size), AnchorPoint = Vector2.new(0, 0),
+        BackgroundColor3 = Theme.GradBottom, BackgroundTransparency = 0.3,
+        Text = "", AutoButtonColor = false,
+    }, ScreenGui)
+    round(Reopen, 8); stroke(Reopen)
+
+    -- icon fills the whole button; Crop trims overflow, corner radius matches the button
+    local reopenIcon = makeIcon(Reopen, cfg.Icon, UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0),
+        firstChar(cfg.Title), 16)
+    if reopenIcon:IsA("ImageLabel") then
+        reopenIcon.ScaleType = Enum.ScaleType.Crop
+        round(reopenIcon, 8)
     end
+
+    local btnY = 0
+    local function setBtnY(y)
+        local maxY = math.max(screenSize().Y - TB.Size, 0)
+        btnY = math.clamp(y, 0, maxY)
+        Reopen.Position = UDim2.new(0, TB.LeftGap, 0, btnY)
+    end
+    setBtnY(screenSize().Y - TB.Size - TB.BottomGap)
+    connect(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), function() setBtnY(btnY) end)
+
+    local btnDrag = { input = nil, moved = false, startY = 0, startBtnY = 0 }
+    connect(Reopen.InputBegan, function(i)
+        if btnDrag.input == nil and isPointer(i) then
+            btnDrag.input, btnDrag.moved = i, false
+            btnDrag.startY, btnDrag.startBtnY = i.Position.Y, btnY
+        end
+    end)
+    connect(UIS.InputChanged, function(i)
+        local d = btnDrag.input
+        if not d or not isMove(i) then return end
+        if d.UserInputType == Enum.UserInputType.Touch and i ~= d then return end
+        local dy = i.Position.Y - btnDrag.startY
+        if math.abs(dy) > TB.DragSlop then btnDrag.moved = true end
+        if btnDrag.moved then setBtnY(btnDrag.startBtnY + dy) end
+    end)
+    connect(UIS.InputEnded, function(i)
+        local d = btnDrag.input
+        if not d then return end
+        local same
+        if d.UserInputType == Enum.UserInputType.Touch then
+            same = (i == d)
+        else
+            same = (i.UserInputType == Enum.UserInputType.MouseButton1)
+        end
+        if not same then return end
+        btnDrag.input = nil
+        if not btnDrag.moved then setOpen(not Main.Visible) end
+    end)
+
+    ------------------------------------------------------------- window api
+    function W:Open()   setOpen(true) end
+    function W:Close()  setOpen(false) end
+    function W:Toggle() setOpen(not Main.Visible) end
+    function W:Destroy()
+        for _, c in ipairs(Connections) do c:Disconnect() end
+        table.clear(Connections)
+        Blur:Destroy()
+        ScreenGui:Destroy()
+        if activeWindow == W then activeWindow = nil end
+    end
+    W.Unload = W.Destroy
+
+    connect(HideBtn.MouseButton1Click, function() setOpen(false) end)
+    connect(UnloadBtn.MouseButton1Click, function() W:Destroy() end)
+
+    setOpen(true)
+    activeWindow = W
+    return W
 end
 
-RunService:BindToRenderStep(ESP_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
-    if not Alive or not ScreenGui or not ScreenGui.Parent then
-        RunService:UnbindFromRenderStep(ESP_RENDER_NAME)
-        return
-    end
-    ManageESP()
-end)
-table.insert(Cleanup.steps, ESP_RENDER_NAME)
-
---// ==========================================
---// Unload (เรียกอัตโนมัติเมื่อรันสคริปต์ซ้ำ)
---// hook ที่ลงไปแล้วถอดไม่ได้ แต่พอ Target เป็น nil มันจะส่งผ่านค่าเดิมทั้งหมด
---// หน้าต่างเมนูของ LarbUI ไม่ถูกปิดจากตรงนี้ เพราะไม่รู้ว่าไลบรารีมีเมธอดปิดไหม
---// ==========================================
-G.LarbHubUnload = function()
-    Alive = false
-    SilentConfig.Enabled = false
-    SilentState.Target = nil
-
-    for _, c in ipairs(Cleanup.conns) do pcall(function() c:Disconnect() end) end
-    for _, name in ipairs(Cleanup.steps) do pcall(function() RunService:UnbindFromRenderStep(name) end) end
-    for _, d in ipairs(Cleanup.drawings) do pcall(function() d:Remove() end) end
-
-    for _, hl in pairs(HighlightCache) do pcall(function() hl:Destroy() end) end
-    for _, hb in pairs(HealthBarCache) do pcall(function() hb:Destroy() end) end
-    pcall(function() ScreenGui:Destroy() end)
-end
+return Lib
