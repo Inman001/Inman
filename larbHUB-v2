@@ -29,7 +29,7 @@ local Alpha = { Panel = 0.55, Item = 0.45 }
 local DEFAULTS = {
     Title        = "Larb-HUB",
     Author       = "",
-    Icon         = 123677364221536,
+    Icon         = 116768445874053,
     ToggleKey    = Enum.KeyCode.RightShift,
     Size         = Vector2.new(546, 340),   -- width +5% (was 520)
     SidebarW     = 150,
