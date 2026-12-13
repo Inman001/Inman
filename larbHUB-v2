@@ -31,7 +31,7 @@ local DEFAULTS = {
     Author       = "",
     Icon         = 116768445874053,
     ToggleKey    = Enum.KeyCode.RightShift,
-    Size         = Vector2.new(520, 340),
+    Size         = Vector2.new(546, 340),   -- width +5% (was 520)
     SidebarW     = 150,
     TopMargin    = 70,
     Transparency = 0.25,   -- window see-through amount
@@ -632,7 +632,14 @@ function Lib:CreateWindow(opts)
         Text = "", AutoButtonColor = false,
     }, ScreenGui)
     round(Reopen, 8); stroke(Reopen)
-    makeIcon(Reopen, cfg.Icon, UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4), firstChar(cfg.Title), 16)
+
+    -- icon fills the whole button; Crop trims overflow, corner radius matches the button
+    local reopenIcon = makeIcon(Reopen, cfg.Icon, UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0),
+        firstChar(cfg.Title), 16)
+    if reopenIcon:IsA("ImageLabel") then
+        reopenIcon.ScaleType = Enum.ScaleType.Crop
+        round(reopenIcon, 8)
+    end
 
     local btnY = 0
     local function setBtnY(y)
