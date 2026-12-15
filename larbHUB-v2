@@ -30,7 +30,7 @@ local DEFAULTS = {
     Title         = "Larb-HUB",
     Author        = "",
     Icon          = 116768445874053,
-    Background    = 135500314488976,  -- image asset ID; false = old dark gradient
+    Background    = ,  -- image asset ID; false = old dark gradient
     BackgroundDim = 1,                -- black overlay on the image: 1 = none, 0.5 = darker (easier to read)
     ToggleKey     = Enum.KeyCode.RightShift,
     Size          = Vector2.new(546, 340),
