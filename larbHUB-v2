@@ -580,24 +580,6 @@ function Lib:CreateWindow(opts)
             return S
         end
 
-        -- vertical stack: Gap = spacing between rows, Panel = true draws a panel behind it
-        function T:VStack(vo)
-            vo = vo or {}
-            local parent
-            if vo.Panel then
-                parent = newGroup(vo.Title)
-            else
-                groupOrder += 1
-                parent = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-                    BackgroundTransparency = 1, LayoutOrder = groupOrder }, container)
-                new("UIListLayout", { Padding = UDim.new(0, vo.Gap or 4),
-                    SortOrder = Enum.SortOrder.LayoutOrder }, parent)
-            end
-            local S = {}
-            attachElements(S, function() return parent end)
-            return S
-        end
-
         local tab = { title = title, btn = btn, lbl = lbl, icon = icon, page = page }
         table.insert(Tabs, tab)
         tintIcon(icon, false)
