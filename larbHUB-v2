@@ -1,4 +1,4 @@
--- LarbUI.lua (background-image version)
+-- LarbUI.lua : WindUI-style API on top of the Larb-HUB look.
 -- Usage: local UI = loadstring(game:HttpGet("<raw url of this file>"))()
 
 local Players      = game:GetService("Players")
@@ -27,18 +27,16 @@ local Theme = {
 local Alpha = { Panel = 0.55, Item = 0.45 }
 
 local DEFAULTS = {
-    Title         = "Larb-HUB",
-    Author        = "",
-    Icon          = 116768445874053,
-    Background    = ,  -- image asset ID; false = old dark gradient
-    BackgroundDim = 1,                -- black overlay on the image: 1 = none, 0.5 = darker (easier to read)
-    ToggleKey     = Enum.KeyCode.RightShift,
-    Size          = Vector2.new(546, 340),
-    SidebarW      = 150,
-    TopMargin     = 70,
-    Transparency  = 0.25,   -- window see-through amount (applies to the image too)
-    Blur          = 16,     -- 0 = off
-    ToggleBtn     = { Size = 34, LeftGap = 10, BottomGap = 16, DragSlop = 6 },
+    Title        = "Larb-HUB",
+    Author       = "",
+    Icon         = 116768445874053,
+    ToggleKey    = Enum.KeyCode.RightShift,
+    Size         = Vector2.new(546, 340),   -- width +5% (was 520)
+    SidebarW     = 150,
+    TopMargin    = 70,
+    Transparency = 0.25,   -- window see-through amount
+    Blur         = 16,     -- 0 = off
+    ToggleBtn    = { Size = 34, LeftGap = 10, BottomGap = 16, DragSlop = 6 },
 }
 
 ----------------------------------------------------------------- helpers
@@ -87,7 +85,9 @@ local function isMove(i)
         or i.UserInputType == Enum.UserInputType.Touch
 end
 
--- A number, "123" or "rbxassetid://123" is an image asset; anything else returns nil.
+-- Icons: a number, "123" or "rbxassetid://123" is an image asset.
+-- Anything else (e.g. a Lucide name like "bird") has no asset to load, so the
+-- first letter of the title is shown instead.
 local function parseAssetId(icon)
     if type(icon) == "number" then return icon end
     if type(icon) == "string" then
@@ -99,9 +99,8 @@ end
 
 -- The ID may be an Image or a Decal asset; show the thumbnail first, then try
 -- to resolve the real texture if the executor supports GetObjects.
-local function applyAsset(img, id, thumb)
-    thumb = thumb or 150
-    img.Image = ("rbxthumb://type=Asset&id=%d&w=%d&h=%d"):format(id, thumb, thumb)
+local function applyAsset(img, id)
+    img.Image = ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(id)
     task.spawn(function()
         local ok, objs = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
         if not ok or type(objs) ~= "table" or not objs[1] then return end
@@ -127,7 +126,6 @@ local function firstChar(s)
     return string.upper(nxt and s:sub(1, nxt - 1) or s)
 end
 
--- Used only for the sidebar logo and the open/close button (tabs have no icons).
 local function makeIcon(parent, icon, size, pos, fallback, textSize)
     local id = parseAssetId(icon)
     if id then
@@ -140,6 +138,14 @@ local function makeIcon(parent, icon, size, pos, fallback, textSize)
     t.Font = Enum.Font.GothamBold
     t.TextXAlignment = Enum.TextXAlignment.Center
     return t
+end
+
+local function tintIcon(ic, on)
+    if ic:IsA("ImageLabel") then
+        ic.ImageColor3 = on and Color3.new(1, 1, 1) or Color3.fromRGB(150, 150, 150)
+    else
+        ic.TextColor3 = on and Theme.Text or Theme.Dim
+    end
 end
 
 ----------------------------------------------------------------- window
@@ -196,33 +202,16 @@ function Lib:CreateWindow(opts)
     scale = math.max(scale, 0.3)
     local yShift = (vp.Y < 600) and (cfg.TopMargin / 2 - 10) or 0
 
-    local bgId = parseAssetId(cfg.Background)
-
-    -- with a background image the frame itself is invisible; the image carries the see-through level
     local Main = new("Frame", {
         Size = UDim2.fromOffset(cfg.Size.X, cfg.Size.Y),
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, yShift),
         BackgroundColor3 = Color3.new(1, 1, 1),
-        BackgroundTransparency = bgId and 1 or cfg.Transparency,
+        BackgroundTransparency = cfg.Transparency,
         BorderSizePixel = 0,
     }, ScreenGui)
     round(Main, 10); stroke(Main, Theme.Stroke, 0.25)
-
-    if bgId then
-        local bg = new("ImageLabel", {
-            Name = "Background", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
-            ScaleType = Enum.ScaleType.Crop, ImageTransparency = cfg.Transparency, ZIndex = 0,
-        }, Main)
-        round(bg, 10)
-        applyAsset(bg, bgId, 420)
-        -- optional dark overlay, child of the image so it stays under the UI
-        local dim = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0),
-            BackgroundTransparency = cfg.BackgroundDim, BorderSizePixel = 0 }, bg)
-        round(dim, 10)
-    else
-        new("UIGradient", { Color = ColorSequence.new(Theme.GradTop, Theme.GradBottom), Rotation = 65 }, Main)
-    end
+    new("UIGradient", { Color = ColorSequence.new(Theme.GradTop, Theme.GradBottom), Rotation = 65 }, Main)
     new("UIScale", { Scale = scale }, Main)
 
     local function setOpen(open)
@@ -533,10 +522,10 @@ function Lib:CreateWindow(opts)
             t.page.Visible = on
             tween(t.btn, { BackgroundTransparency = on and Alpha.Item or 1 })
             t.lbl.TextColor3 = on and Theme.Text or Theme.Dim
+            tintIcon(t.icon, on)
         end
     end
 
-    -- tabs are text only; an `Icon` passed to Window:Tab is ignored
     function W:Tab(o)
         o = o or {}
         local title = tostring(o.Title or "Tab")
@@ -546,8 +535,9 @@ function Lib:CreateWindow(opts)
         local btn = new("TextButton", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Item,
             BackgroundTransparency = 1, Text = "", AutoButtonColor = false, LayoutOrder = tabCount }, TabList)
         round(btn, 8)
-        local lbl = label(btn, title, 13, Theme.Dim, UDim2.new(0, 14, 0, 0), UDim2.new(1, -20, 1, 0))
-        lbl.TextTruncate = Enum.TextTruncate.AtEnd
+        local icon = makeIcon(btn, o.Icon, UDim2.fromOffset(18, 18), UDim2.new(0, 11, 0.5, -9),
+            firstChar(title), 14)
+        local lbl = label(btn, title, 13, Theme.Dim, UDim2.new(0, 38, 0, 0), UDim2.new(1, -42, 1, 0))
 
         local page = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
             BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke,
@@ -608,8 +598,9 @@ function Lib:CreateWindow(opts)
             return S
         end
 
-        local tab = { title = title, btn = btn, lbl = lbl, page = page }
+        local tab = { title = title, btn = btn, lbl = lbl, icon = icon, page = page }
         table.insert(Tabs, tab)
+        tintIcon(icon, false)
         connect(btn.MouseButton1Click, function() selectTab(tab) end)
         if not activeTab then selectTab(tab) end
         return T
