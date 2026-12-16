@@ -1,0 +1,1204 @@
+-- Larb-HUB | ESP + Item Filter + Recoil (ไฟล์เต็ม)
+local UI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
+))()
+local Window = UI:CreateWindow({
+    Title  = "Larb-HUB",
+    Icon   = "rbxassetid://116768445874053",
+    Author = "DROP ZONE | my Ui",
+})
+
+local Players           = game:GetService("Players")
+local Workspace         = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui           = game:GetService("CoreGui")
+local LocalPlayer       = Players.LocalPlayer
+
+local genv = (getgenv and getgenv()) or _G
+if genv.CCEspUnload then pcall(genv.CCEspUnload) end
+
+local PLAYER_COLOR      = Color3.fromRGB(80, 200, 255)
+local NPC_COLOR         = Color3.fromRGB(255, 200, 60)
+local VEHICLE_COLOR     = Color3.fromRGB(255, 245, 120)   -- เหลืองอ่อน
+local HIGHLIGHT_CAP     = 22   -- งบ Highlight รวมทุกอย่าง (Roblox จำกัด 31 ทั้งเกม)
+local ITEM_BOX_CAP      = 80   -- กล่องไอเทมสูงสุดที่วาดพร้อมกัน (ตัวที่ใกล้สุดก่อน)
+local VEHICLE_BOX_CAP   = 30   -- กล่องรถสูงสุดที่วาดพร้อมกัน
+local MIN_BOX           = 0.9  -- ขนาดกล่องต่ำสุด (studs) ไอเทมเล็กจะได้เห็น
+
+-- สไตล์ของไอเทม/รถ: "Box" | "Highlight" | "Highlight (in model)"
+local EspStyle = "Box"
+
+----------------------------------------------------------------- item categories
+local CATEGORIES = {
+    { key = "Rifle",      title = "Rifle (AR/LMG)", group = "Weapons",      cname = "red",      color = Color3.fromRGB(255, 60, 60)   },
+    { key = "SMG",        title = "SMG",            group = "Weapons",      cname = "pink",     color = Color3.fromRGB(255, 90, 190)  },
+    { key = "Shotgun",    title = "Shotgun",        group = "Weapons",      cname = "orange",   color = Color3.fromRGB(255, 140, 30)  },
+    { key = "Sniper",     title = "Sniper/DMR",     group = "Weapons",      cname = "purple",   color = Color3.fromRGB(170, 90, 255)  },
+    { key = "Pistol",     title = "Pistol",         group = "Weapons",      cname = "white",    color = Color3.fromRGB(240, 240, 240) },
+    { key = "Melee",      title = "Melee",          group = "Weapons",      cname = "grey",     color = Color3.fromRGB(150, 150, 150) },
+    { key = "Throwable",  title = "Throwable",      group = "Consumables",  cname = "lime",     color = Color3.fromRGB(170, 255, 0)   },
+    { key = "Ammo",       title = "Ammo",           group = "Consumables",  cname = "blue",     color = Color3.fromRGB(70, 130, 255)  },
+    { key = "Heal",       title = "Heal",           group = "Consumables",  cname = "green",    color = Color3.fromRGB(50, 255, 90)   },
+    { key = "Boost",      title = "Boost",          group = "Consumables",  cname = "mint",     color = Color3.fromRGB(140, 255, 210) },
+    { key = "Helmet",     title = "Helmet",         group = "Gear & Other", cname = "gold",     color = Color3.fromRGB(255, 215, 0)   },
+    { key = "Vest",       title = "Vest",           group = "Gear & Other", cname = "teal",     color = Color3.fromRGB(0, 190, 170)   },
+    { key = "Backpack",   title = "Backpack",       group = "Gear & Other", cname = "olive",    color = Color3.fromRGB(150, 165, 50)  },
+    { key = "Other",      title = "Other",          group = "Gear & Other", cname = "lavender", color = Color3.fromRGB(205, 205, 255) },
+    { key = "Attachment", title = "Attachment",     group = "Attachments",  cname = "tan",      color = Color3.fromRGB(215, 160, 105) },
+}
+local GROUPS = { "Weapons", "Consumables", "Gear & Other", "Attachments" }
+
+local catInfo = {}
+for _, c in ipairs(CATEGORIES) do catInfo[c.key] = c end
+
+local CATEGORY_OF = {}
+local function put(cat, ids)
+    for _, id in ipairs(ids) do CATEGORY_OF[id] = cat end
+end
+put("Rifle",     { "SCARL", "Groza", "AKM", "M16A4", "HK416", "AUG", "BerylM762", "M249", "VSS" })
+put("SMG",       { "MicroUZI", "Tommy", "Vector", "UMP45" })
+put("Shotgun",   { "S686", "DBS", "S12K", "S1897" })
+put("Sniper",    { "M24", "Kar98k", "AWM", "Mk14", "SLR", "SKS", "Mini14", "Crossbow" })
+put("Pistol",    { "P92", "P18C", "R1895", "FlareGun" })
+put("Melee",     { "Pan", "Machete", "Sickle", "Crowbar" })
+put("Throwable", { "Frag", "Smoke", "Stun", "Molotov" })
+put("Ammo",      { "Ammo_556", "Ammo_762", "Ammo_9mm", "Ammo_45", "Ammo_12g", "Ammo_300",
+                   "Ammo_57", "Ammo_50", "Bolt_Crossbow", "FlareRound" })
+put("Heal",      { "Bandage", "FirstAid", "MedKit" })
+put("Boost",     { "EnergyDrink", "Painkiller", "Adrenaline" })
+put("Helmet",    { "Helmet1", "Helmet2", "Helmet3" })
+put("Vest",      { "Vest1", "Vest2", "Vest3" })
+put("Backpack",  { "Backpack1", "Backpack2", "Backpack3" })
+put("Other",     { "Ghillie", "GasCan", "FieldUplink", "DogTag" })
+
+local DISPLAY = {
+    Ammo_556 = "5.56mm", Ammo_762 = "7.62mm", Ammo_9mm = "9mm", Ammo_45 = ".45 ACP",
+    Ammo_12g = "12 Gauge", Ammo_300 = ".300 Magnum", Ammo_57 = "5.7mm", Ammo_50 = ".50 BMG",
+    Bolt_Crossbow = "Crossbow Bolt", FlareRound = "Flare",
+    Bandage = "Bandage", FirstAid = "First Aid Kit", MedKit = "Med Kit",
+    EnergyDrink = "Energy Drink", Painkiller = "Painkiller", Adrenaline = "Adrenaline Syringe",
+    Frag = "Frag Grenade", Smoke = "Smoke Grenade", Stun = "Stun Grenade", Molotov = "Molotov Cocktail",
+    Helmet1 = "Police Helmet", Helmet2 = "Swat Helmet", Helmet3 = "Altyn Helmet",
+    Vest1 = "Police Vest", Vest2 = "Swat Vest", Vest3 = "Military Vest",
+    Backpack1 = "Backpack L1", Backpack2 = "Backpack L2", Backpack3 = "Backpack L3",
+    Ghillie = "Ghillie Suit", GasCan = "Gas Can", FieldUplink = "Field Uplink",
+    VerticalGrip = "Vertical Grip", AngledGrip = "Angled Grip", HalfGrip = "Stub Grip",
+    ThumbGrip = "Thumb Rest", LightGrip = "Featherlight Grip", TiltedGrip = "Canted Grip",
+    TacticalStock = "Collapsible Stock", HeavyStock = "Weighted Stock",
+    CheekPad = "Cheek Riser", BulletLoops = "Shell Sleeve",
+    QuickMag_SMG = "Speed Mag (SMG/Pistol)", QuickMag_AR = "Speed Mag (AR)",
+}
+
+----------------------------------------------------------------- state
+local State = {
+    Player = { Name = false, Box = false, Highlight = false, Distance = false },
+    NPC    = { Name = false, Box = false, Highlight = false, Distance = false },
+}
+local ItemState    = { Name = false, Distance = false, Highlight = false, MaxDist = 300 }
+local VehicleState = { Name = false, Box = false, Distance = false, MaxDist = 600 }
+local CategoryOn   = {}   -- [categoryKey] = bool
+local ItemOn       = {}   -- [templateId]  = bool
+
+local Tracked  = {}   -- [Model]    = { hum, box, boxStroke, tag, nameLbl, distLbl, hl }
+local Items    = {}   -- [Instance] = { id, label, category, known, anchor, gui, nameLbl, distLbl, adorn, hl, adornAt }
+local Vehicles = {}   -- [Model]    = { label, anchor, gui, nameLbl, distLbl, adorn, hl, adornAt, seats, seatsAt }
+local itemCat  = {}   -- [templateId] = categoryKey (อ่านจาก ReplicatedStorage.Assets ตอนรัน)
+local conns     = {}
+local running   = true
+local lastError = nil
+
+for _, c in ipairs(CATEGORIES) do CategoryOn[c.key] = true end
+
+-- GUI (ป้ายชื่อ/ระยะ/กล่องผู้เล่น) อยู่ในที่ซ่อนของ executor
+local folder = Instance.new("Folder")
+folder.Name = "CCEsp"
+folder.Parent = (gethui and gethui()) or CoreGui
+
+-- ของ 3D (Highlight / กล่อง) อยู่ในโฟลเดอร์ใน Workspace เพื่อให้เรนเดอร์ชัวร์
+-- ข้อเสีย: สคริปต์ของเกมมองเห็นโฟลเดอร์นี้ได้ ชื่อถูกตั้งแบบสุ่ม
+local worldFolder = Instance.new("Folder")
+worldFolder.Name = "CC_" .. tostring(math.random(100000, 999999))
+worldFolder.Parent = Workspace
+
+local function guarded(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then lastError = tostring(err) end
+end
+
+----------------------------------------------------------------- shared helpers
+local function makeLabel(parent, y, size)
+    local t = Instance.new("TextLabel")
+    t.Position = UDim2.fromOffset(0, y)
+    t.Size = UDim2.new(1, 0, 0, 17)
+    t.BackgroundTransparency = 1
+    t.Font = Enum.Font.GothamBold
+    t.TextSize = size
+    t.TextColor3 = PLAYER_COLOR
+    t.TextStrokeTransparency = 0
+    t.Text = ""
+    t.Visible = false
+    t.Parent = parent
+    return t
+end
+
+local function getOrigin()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if root then return root.Position end
+    local cam = Workspace.CurrentCamera
+    return cam and cam.CFrame.Position or nil
+end
+
+-- ป้ายชื่อ+ระยะแบบ 2 บรรทัด ใช้ร่วมกันระหว่างไอเทมกับรถ
+local function ensureLabelGui(e, offsetY)
+    if e.gui and e.gui.Parent then return end
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "Label"
+    gui.AlwaysOnTop = true
+    gui.LightInfluence = 0
+    gui.ResetOnSpawn = false
+    gui.Size = UDim2.fromOffset(170, 34)
+    gui.StudsOffset = Vector3.new(0, offsetY, 0)
+    gui.Enabled = false
+    gui.Parent = folder
+    e.gui = gui
+    e.nameLbl = makeLabel(gui, 0, 13)
+    e.distLbl = makeLabel(gui, 16, 12)
+end
+
+-- กรอบ AABB ของพาร์ทที่มองเห็นจริง (ข้ามพาร์ทโปร่งใส เช่น PickBox)
+local function visibleBounds(inst)
+    local minV, maxV
+    local parts = inst:IsA("BasePart") and { inst } or inst:GetDescendants()
+    for _, p in ipairs(parts) do
+        if p:IsA("BasePart") and p.Transparency < 0.95 then
+            local cf, s = p.CFrame, p.Size / 2
+            local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
+            local ext = Vector3.new(
+                math.abs(r.X) * s.X + math.abs(u.X) * s.Y + math.abs(l.X) * s.Z,
+                math.abs(r.Y) * s.X + math.abs(u.Y) * s.Y + math.abs(l.Y) * s.Z,
+                math.abs(r.Z) * s.X + math.abs(u.Z) * s.Y + math.abs(l.Z) * s.Z)
+            local lo, hi = cf.Position - ext, cf.Position + ext
+            minV = minV and minV:Min(lo) or lo
+            maxV = maxV and maxV:Max(hi) or hi
+        end
+    end
+    if not minV then return nil end
+    return (minV + maxV) / 2, maxV - minV
+end
+
+-- กล่องสีทึบทะลุกำแพง ใช้กับไอเทมและรถ
+local function updateAdorn(e, inst, color, transparency)
+    if not (e.adorn and e.adorn.Parent) then
+        local b = Instance.new("BoxHandleAdornment")
+        b.Name = "EspBox"
+        b.AlwaysOnTop = true
+        b.ZIndex = 1
+        b.Visible = false
+        b.Parent = worldFolder
+        e.adorn = b
+    end
+    local b      = e.adorn
+    local anchor = e.anchor
+    if not anchor then
+        b.Visible = false
+        return
+    end
+
+    local now = os.clock()
+    if b.Adornee ~= anchor or now - (e.adornAt or 0) > 1 then
+        e.adornAt = now
+        local center, size = visibleBounds(inst)
+        if not center then
+            b.Visible = false
+            return
+        end
+        b.Adornee = anchor
+        b.CFrame  = anchor.CFrame:ToObjectSpace(CFrame.new(center))   -- กล่องจัดแนวตามโลก
+        b.Size    = Vector3.new(
+            math.clamp(size.X + 0.3, MIN_BOX, 40),
+            math.clamp(size.Y + 0.3, MIN_BOX, 40),
+            math.clamp(size.Z + 0.3, MIN_BOX, 40))
+    end
+    b.Transparency = transparency
+    b.Color3       = color
+    b.Visible      = true
+end
+
+-- inModel = true: ใส่ Highlight ไว้ในตัวโมเดลเลย (เหมือนที่เกมทำกับ ShieldGlow)
+-- inModel = false: ใส่ในโฟลเดอร์ของเราแล้วชี้ Adornee ไปที่โมเดล
+local function ensureHighlight(e, adornee, inModel)
+    local wantParent = inModel and adornee or worldFolder
+    if e.hl and e.hl.Parent == wantParent then return e.hl end
+    if e.hl then e.hl:Destroy() end   -- เปลี่ยนโหมด สร้างใหม่
+    local hl = Instance.new("Highlight")
+    hl.Name = "Hl"
+    if not inModel then hl.Adornee = adornee end
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.OutlineTransparency = 0
+    hl.Enabled = false
+    hl.Parent = wantParent
+    e.hl = hl
+    return hl
+end
+
+local function setHighlight(item)
+    local hl = ensureHighlight(item.e, item.adornee, item.inModel)
+    hl.FillColor        = item.color
+    hl.OutlineColor     = item.color
+    hl.FillTransparency = item.fillT
+    hl.Enabled          = true
+end
+
+----------------------------------------------------------------- player / NPC ESP
+local function destroyEntry(model)
+    local e = Tracked[model]
+    if not e then return end
+    Tracked[model] = nil
+    e.box:Destroy()
+    e.tag:Destroy()
+    if e.hl then e.hl:Destroy() end
+end
+
+local function track(hum)
+    local model = hum.Parent
+    if not model or not model:IsA("Model") or Tracked[model] then return end
+
+    local box = Instance.new("BillboardGui")
+    box.Name = "Box"
+    box.AlwaysOnTop = true
+    box.LightInfluence = 0
+    box.ResetOnSpawn = false
+    box.Size = UDim2.fromScale(4.5, 6)
+    box.Enabled = false
+    box.Parent = folder
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.fromScale(1, 1)
+    frame.BackgroundTransparency = 1
+    frame.BorderSizePixel = 0
+    frame.Parent = box
+
+    local boxStroke = Instance.new("UIStroke")
+    boxStroke.Thickness = 1.5
+    boxStroke.Color = PLAYER_COLOR
+    boxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    boxStroke.Parent = frame
+
+    local tag = Instance.new("BillboardGui")
+    tag.Name = "Tag"
+    tag.AlwaysOnTop = true
+    tag.LightInfluence = 0
+    tag.ResetOnSpawn = false
+    tag.Size = UDim2.fromOffset(140, 34)
+    tag.StudsOffset = Vector3.new(0, 2.2, 0)
+    tag.Enabled = false
+    tag.Parent = folder
+
+    Tracked[model] = {
+        hum = hum, box = box, boxStroke = boxStroke,
+        tag = tag, nameLbl = makeLabel(tag, 0, 14), distLbl = makeLabel(tag, 17, 13), hl = nil,
+    }
+end
+
+local function refresh(model, e, origin, hlList)
+    if not model:IsDescendantOf(Workspace) or e.hum.Parent ~= model then
+        destroyEntry(model)
+        return
+    end
+
+    local player = Players:GetPlayerFromCharacter(model)
+    local isNPC  = (player == nil)
+    local cfg    = isNPC and State.NPC or State.Player
+    local hrp    = model:FindFirstChild("HumanoidRootPart")
+    local head   = model:FindFirstChild("Head")
+
+    local anyOn = cfg.Name or cfg.Box or cfg.Highlight or cfg.Distance
+    local show  = anyOn
+        and hrp ~= nil
+        and e.hum.Health > 0
+        and model ~= LocalPlayer.Character
+
+    if not show then
+        e.box.Enabled = false
+        e.tag.Enabled = false
+        if e.hl then e.hl.Enabled = false end
+        return
+    end
+
+    local color   = isNPC and NPC_COLOR or PLAYER_COLOR
+    local tagPart = head or hrp
+
+    if e.box.Adornee ~= hrp then e.box.Adornee = hrp end
+    e.boxStroke.Color = color
+    e.box.Enabled = cfg.Box
+
+    if e.tag.Adornee ~= tagPart then e.tag.Adornee = tagPart end
+    e.tag.StudsOffset = Vector3.new(0, head and 2.2 or 4, 0)
+
+    e.nameLbl.Visible    = cfg.Name
+    e.nameLbl.TextColor3 = color
+    e.nameLbl.Text       = isNPC and "NPC" or player.Name
+
+    local dist = origin and (hrp.Position - origin).Magnitude or math.huge
+    e.distLbl.Visible    = cfg.Distance
+    e.distLbl.TextColor3 = color
+    e.distLbl.Text       = origin and string.format("%d studs", math.floor(dist + 0.5)) or "? studs"
+
+    e.tag.Enabled = cfg.Name or cfg.Distance
+
+    if cfg.Highlight then
+        table.insert(hlList, { e = e, adornee = model, dist = dist, color = color, fillT = 0.6, inModel = false })
+    elseif e.hl then
+        e.hl.Enabled = false
+    end
+end
+
+----------------------------------------------------------------- item ESP
+local function buildTemplates()
+    local assets = ReplicatedStorage:FindFirstChild("Assets")
+    if not assets then
+        warn("[CCEsp] ไม่พบ ReplicatedStorage.Assets รายชื่อไอเทมจะว่าง")
+        return
+    end
+    local sources = {
+        { "WeaponsLow", "Other" }, { "Weapons", "Other" }, { "LootModels", "Other" },
+        { "Items", "Other" }, { "Gear", "Other" },
+        { "AttachmentsLow", "Attachment" }, { "Attachments", "Attachment" },
+    }
+    for _, s in ipairs(sources) do
+        local f = assets:FindFirstChild(s[1])
+        if f then
+            for _, c in ipairs(f:GetChildren()) do
+                if c:IsA("Model") and c.Name:sub(1, 1) ~= "_" and itemCat[c.Name] == nil then
+                    itemCat[c.Name] = (s[2] == "Attachment") and "Attachment" or (CATEGORY_OF[c.Name] or s[2])
+                end
+            end
+        end
+    end
+end
+
+local function baseName(n)
+    return (n:gsub("#.*$", ""))   -- DogTag#123 -> DogTag
+end
+
+local function insideCharacter(inst)
+    local p = inst.Parent
+    while p and p ~= Workspace do
+        if p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") then return true end
+        p = p.Parent
+    end
+    return false
+end
+
+local function getAnchor(inst)
+    if inst:IsA("BasePart") then return inst end
+    return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function destroyItem(inst)
+    local e = Items[inst]
+    if not e then return end
+    Items[inst] = nil
+    if e.gui then e.gui:Destroy() end
+    if e.adorn then e.adorn:Destroy() end
+    if e.hl then e.hl:Destroy() end
+end
+
+local function trackItem(inst)
+    if Items[inst] or not inst.Parent then return end
+    if not (inst:IsA("Model") or inst:IsA("BasePart")) then return end
+
+    local cam = Workspace.CurrentCamera
+    if cam and inst:IsDescendantOf(cam) then return end   -- viewmodel
+    if insideCharacter(inst) then return end              -- ของที่ถืออยู่
+
+    local id         = baseName(inst.Name)
+    local lootFolder = Workspace:FindFirstChild("Loot")
+    local category   = inst:IsA("Model") and itemCat[id] or nil
+    local known      = category ~= nil
+    if not category and lootFolder and inst.Parent == lootFolder then
+        -- ของที่เกมวางใน Workspace.Loot แต่ไม่มีต้นแบบชื่อตรง (เช่น QuickMag_*)
+        category = id:match("^QuickMag") and "Attachment" or "Other"
+    end
+    if not category then return end
+
+    Items[inst] = {
+        id = id, label = DISPLAY[id] or id, category = category, known = known,
+        anchor = nil, gui = nil, nameLbl = nil, distLbl = nil, adorn = nil, hl = nil, adornAt = 0,
+    }
+end
+
+local function passesFilter(e)
+    if CategoryOn[e.category] == false then return false end
+    if e.known and ItemOn[e.id] == false then return false end
+    return true
+end
+
+local function hideItemVisuals(e)
+    if e.gui then e.gui.Enabled = false end
+    if e.adorn then e.adorn.Visible = false end
+    if e.hl then e.hl.Enabled = false end
+end
+
+local function refreshItem(inst, e, origin, drawList)
+    if not inst:IsDescendantOf(Workspace) then
+        destroyItem(inst)
+        return
+    end
+
+    if not e.anchor or not e.anchor.Parent then
+        e.anchor = getAnchor(inst)
+    end
+
+    local wantText = ItemState.Name or ItemState.Distance
+    local wantDraw = ItemState.Highlight
+    local dist     = (origin and e.anchor) and (e.anchor.Position - origin).Magnitude or math.huge
+    local visible  = (wantText or wantDraw)
+        and e.anchor ~= nil
+        and origin ~= nil
+        and dist <= ItemState.MaxDist
+        and passesFilter(e)
+
+    if not visible then
+        hideItemVisuals(e)
+        return
+    end
+
+    local color = (catInfo[e.category] or catInfo.Other).color
+
+    if wantText then
+        ensureLabelGui(e, 1.5)
+        if e.gui.Adornee ~= e.anchor then e.gui.Adornee = e.anchor end
+        e.nameLbl.Visible    = ItemState.Name
+        e.nameLbl.TextColor3 = color
+        e.nameLbl.Text       = e.label
+        e.distLbl.Visible    = ItemState.Distance
+        e.distLbl.TextColor3 = color
+        e.distLbl.Text       = string.format("%d studs", math.floor(dist + 0.5))
+        e.gui.Enabled = true
+    elseif e.gui then
+        e.gui.Enabled = false
+    end
+
+    if wantDraw then
+        table.insert(drawList, { e = e, adornee = inst, dist = dist, color = color })
+    else
+        if e.adorn then e.adorn.Visible = false end
+        if e.hl then e.hl.Enabled = false end
+    end
+end
+
+----------------------------------------------------------------- vehicle ESP
+local function destroyVehicle(model)
+    local e = Vehicles[model]
+    if not e then return end
+    Vehicles[model] = nil
+    if e.gui then e.gui:Destroy() end
+    if e.adorn then e.adorn:Destroy() end
+    if e.hl then e.hl:Destroy() end
+end
+
+local function trackVehicle(model)
+    if Vehicles[model] or not model.Parent or not model:IsA("Model") then return end
+    Vehicles[model] = {
+        label = model.Name, anchor = nil, gui = nil, nameLbl = nil, distLbl = nil,
+        adorn = nil, hl = nil, adornAt = 0, seats = nil, seatsAt = 0,
+    }
+end
+
+local function getVehicleAnchor(model)
+    return model:FindFirstChild("Chassis")
+        or model.PrimaryPart
+        or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- มีคนนั่งอยู่ไหม (อ่านจาก Seat.Occupant ถ้าเกมใช้ระบบที่นั่งแบบอื่นอาจไม่ขึ้น)
+local function isOccupied(model, e)
+    local now = os.clock()
+    if not e.seats or now - e.seatsAt > 5 then
+        e.seats, e.seatsAt = {}, now
+        for _, d in ipairs(model:GetDescendants()) do
+            if d:IsA("Seat") or d:IsA("VehicleSeat") then
+                table.insert(e.seats, d)
+            end
+        end
+    end
+    for _, s in ipairs(e.seats) do
+        if s.Parent and s.Occupant ~= nil then return true end
+    end
+    return false
+end
+
+local function hideVehicleVisuals(e)
+    if e.gui then e.gui.Enabled = false end
+    if e.adorn then e.adorn.Visible = false end
+    if e.hl then e.hl.Enabled = false end
+end
+
+local function refreshVehicle(model, e, origin, drawList)
+    if not model:IsDescendantOf(Workspace) then
+        destroyVehicle(model)
+        return
+    end
+
+    local wantText = VehicleState.Name or VehicleState.Distance
+    local wantDraw = VehicleState.Box
+    if not (wantText or wantDraw) or not origin then
+        hideVehicleVisuals(e)
+        return
+    end
+
+    if not e.anchor or not e.anchor.Parent then
+        e.anchor = getVehicleAnchor(model)
+    end
+    if not e.anchor then
+        hideVehicleVisuals(e)
+        return
+    end
+
+    local dist = (model:GetPivot().Position - origin).Magnitude
+    if dist > VehicleState.MaxDist then
+        hideVehicleVisuals(e)
+        return
+    end
+
+    if wantText then
+        ensureLabelGui(e, 5)
+        if e.gui.Adornee ~= e.anchor then e.gui.Adornee = e.anchor end
+        e.nameLbl.Visible    = VehicleState.Name
+        e.nameLbl.TextColor3 = VEHICLE_COLOR
+        e.nameLbl.Text       = isOccupied(model, e) and (e.label .. " [occupied]") or e.label
+        e.distLbl.Visible    = VehicleState.Distance
+        e.distLbl.TextColor3 = VEHICLE_COLOR
+        e.distLbl.Text       = string.format("%d studs", math.floor(dist + 0.5))
+        e.gui.Enabled = true
+    elseif e.gui then
+        e.gui.Enabled = false
+    end
+
+    if wantDraw then
+        table.insert(drawList, { e = e, adornee = model, dist = dist, color = VEHICLE_COLOR })
+    else
+        if e.adorn then e.adorn.Visible = false end
+        if e.hl then e.hl.Enabled = false end
+    end
+end
+
+----------------------------------------------------------------- scan + loop
+buildTemplates()
+for id in pairs(itemCat) do ItemOn[id] = true end
+
+-- โมเดลที่อยู่ตรงใน Workspace.Vehicles = รถ ที่เหลือลองจับเป็นไอเทม
+local function routeModel(m)
+    local vf = Workspace:FindFirstChild("Vehicles")
+    if vf and m.Parent == vf then
+        trackVehicle(m)
+    else
+        trackItem(m)
+    end
+end
+
+task.spawn(function()
+    local list = Workspace:GetDescendants()
+    for i, d in ipairs(list) do
+        if not running then return end
+        if d:IsA("Humanoid") then
+            track(d)
+        elseif d:IsA("Model") then
+            routeModel(d)
+        elseif d:IsA("BasePart") and d.Parent and d.Parent.Name == "Loot" then
+            trackItem(d)
+        end
+        if i % 1500 == 0 then task.wait() end   -- ไม่ให้เกมสะดุดตอนสแกน
+    end
+end)
+
+table.insert(conns, Workspace.DescendantAdded:Connect(function(d)
+    if d:IsA("Humanoid") then
+        task.defer(track, d)
+    elseif d:IsA("Model") then
+        task.defer(routeModel, d)
+    elseif d:IsA("BasePart") and d.Parent and d.Parent.Name == "Loot" then
+        task.defer(trackItem, d)
+    end
+end))
+
+local function byDist(a, b) return a.dist < b.dist end
+
+-- วาดไอเทม/รถตามสไตล์ที่เลือก budget.used = จำนวน Highlight ที่ใช้ไปแล้ว (แชร์กับผู้เล่น/NPC)
+local function drawGroup(list, boxCap, boxTransparency, fillT, budget)
+    local boxN = 0
+    for _, item in ipairs(list) do
+        local e = item.e
+        if EspStyle == "Box" then
+            if e.hl then e.hl.Enabled = false end
+            if boxN < boxCap then
+                boxN += 1
+                guarded(updateAdorn, e, item.adornee, item.color, boxTransparency)
+            elseif e.adorn then
+                e.adorn.Visible = false
+            end
+        else
+            if e.adorn then e.adorn.Visible = false end
+            if budget.used < HIGHLIGHT_CAP then
+                budget.used += 1
+                item.fillT   = fillT
+                item.inModel = (EspStyle == "Highlight (in model)")
+                guarded(setHighlight, item)
+            elseif e.hl then
+                e.hl.Enabled = false
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while running do
+        local origin     = getOrigin()
+        local entityHl   = {}
+        local itemDraw   = {}
+        local carDraw    = {}
+
+        for model, e in pairs(Tracked) do
+            guarded(refresh, model, e, origin, entityHl)
+        end
+        for inst, e in pairs(Items) do
+            guarded(refreshItem, inst, e, origin, itemDraw)
+        end
+        for model, e in pairs(Vehicles) do
+            guarded(refreshVehicle, model, e, origin, carDraw)
+        end
+
+        table.sort(entityHl, byDist)
+        table.sort(itemDraw, byDist)
+        table.sort(carDraw, byDist)
+
+        -- ผู้เล่น/NPC ใช้ Highlight ก่อน
+        local budget = { used = 0 }
+        for _, item in ipairs(entityHl) do
+            if budget.used < HIGHLIGHT_CAP then
+                budget.used += 1
+                guarded(setHighlight, item)
+            elseif item.e.hl then
+                item.e.hl.Enabled = false
+            end
+        end
+
+        drawGroup(itemDraw, ITEM_BOX_CAP, 0.4, 0.35, budget)
+        drawGroup(carDraw, VEHICLE_BOX_CAP, 0.75, 0.6, budget)
+
+        task.wait(0.2)
+    end
+end)
+
+----------------------------------------------------------------- recoil engine
+-- แก้ตารางค่าของเกมฝั่ง client (require ModuleScript ตัวเดียวกับที่เกมใช้)
+-- เก็บค่าเดิมไว้ทุกค่า คูณด้วยสไลเดอร์ทุกครั้ง ไม่ทับซ้อนสะสม และคืนค่าเดิมตอนปิดสคริปต์
+local R = {
+    Enabled = true,
+    -- สเกลรวมของเกม
+    Scale_All = 1, Scale_Hip = 1, Scale_Aim = 1, Scale_ADS = 1, Scale_Visual = 1,
+    -- แรงดีดต่อกระบอก
+    V = 1, H = 1, Bias = 1, First = 1, Recovery = 1, RecoverySpeed = 1,
+    Climb = 1, Drift = 1, Shake = 1, Roll = 1,
+    -- ท่าทาง
+    Stand = 1, Crouch = 1, Prone = 1, VehicleRecoil = 1,
+    -- การกระจายกระสุน
+    SpHip = 1, SpAim = 1, SpADS = 1, Bloom = 1, BloomMax = 1, BloomRecover = 1, Sway = 1,
+    Walk = 1, Run = 1, Jump = 1, VehicleSpread = 1,
+}
+
+local function mult(key)
+    return R.Enabled and R[key] or 1
+end
+
+local function unlock(t)
+    if type(t) == "table" and setreadonly then pcall(setreadonly, t, false) end
+end
+
+local function loadWeaponModule(name)
+    local ok, inst = pcall(function()
+        return ReplicatedStorage.RELOCATED_MODULES.Systems.Gameplay.WeaponSystem.SystemPackage[name]
+    end)
+    if not ok or typeof(inst) ~= "Instance" then
+        local root = ReplicatedStorage:FindFirstChild("RELOCATED_MODULES")
+        inst = root and root:FindFirstChild(name, true)
+    end
+    if not inst or not inst:IsA("ModuleScript") then
+        return nil, name .. " not found"
+    end
+    local ok2, res = pcall(require, inst)
+    if not ok2 then return nil, name .. ": " .. tostring(res) end
+    return res
+end
+
+local WeaponConfig,   errConfig   = loadWeaponModule("WeaponConfig")
+local WeaponStats,    errStats    = loadWeaponModule("WeaponStats")
+local RecoilPatterns, errPatterns = loadWeaponModule("RecoilPatterns")
+
+-- ตารางส่วนกลาง (มีผลทันทีกับทุกกระบอก)
+local globals = {}
+local function addGlobal(tbl, field, key)
+    if type(tbl) == "table" and type(tbl[field]) == "number" then
+        unlock(tbl)
+        table.insert(globals, { tbl = tbl, field = field, base = tbl[field], key = key })
+    end
+end
+
+if type(WeaponConfig) == "table" then
+    for _, f in ipairs({ "All", "Hip", "Aim", "ADS", "Visual" }) do
+        addGlobal(WeaponConfig.RecoilScale, f, "Scale_" .. f)
+    end
+    for _, f in ipairs({ "Walk", "Run", "Jump", "VehicleSpread", "VehicleRecoil" }) do
+        addGlobal(WeaponConfig.MoveSpread, f, f)
+    end
+end
+if type(RecoilPatterns) == "table" then
+    for _, f in ipairs({ "All", "Hip", "Aim", "ADS", "Visual" }) do
+        addGlobal(RecoilPatterns.Scale, f, "Scale_" .. f)
+    end
+end
+
+local function applyGlobals()
+    for _, g in ipairs(globals) do
+        pcall(function() g.tbl[g.field] = g.base * mult(g.key) end)
+    end
+end
+
+-- ค่าต่อกระบอก (stats ที่เกมคำนวณแล้วเก็บไว้ตามปืน+ออปชัน)
+local seen = setmetatable({}, { __mode = "k" })   -- [stats] = ค่าเดิม
+
+local function scalePattern(pat, m)
+    local out = {}
+    for k, v in pairs(pat) do
+        if type(v) == "number" then
+            out[k] = v * m
+        elseif type(v) == "table" and type(v[2]) == "number" then
+            out[k] = { v[1], v[2] * m }
+        else
+            out[k] = v
+        end
+    end
+    return out
+end
+
+local RC_FIELDS = { "V", "H", "Random", "Bias", "First", "Recovery", "RecoverySpeed", "Stand", "Crouch", "Prone" }
+local SP_FIELDS = { "Hip", "Aim", "ADS", "Bloom", "BloomMax", "BloomRecover" }
+
+local function snapshot(stats)
+    local snap = {}
+    local rc = stats.recoil
+    if type(rc) == "table" then
+        snap.rc = {}
+        for _, k in ipairs(RC_FIELDS) do
+            if type(rc[k]) == "number" then snap.rc[k] = rc[k] end
+        end
+        snap.pattern = rc.Pattern   -- อ้างอิงตารางเดิม ไม่แก้ตรงๆ จะสร้างสำเนาที่คูณแล้วมาแทน
+        local feel = rc.Feel
+        if type(feel) == "table" then
+            snap.shake = feel.Shake or ((rc.Kick or 0.4) * 0.12)
+            snap.roll  = feel.Roll or 1
+            snap.climb = feel.Climb or 0.7
+            snap.drift = feel.Drift or 0.5
+        end
+    end
+    local sp = stats.spread
+    if type(sp) == "table" then
+        snap.sp = {}
+        for _, k in ipairs(SP_FIELDS) do
+            if type(sp[k]) == "number" then snap.sp[k] = sp[k] end
+        end
+    end
+    if type(stats.sway) == "number" then snap.sway = stats.sway end
+    return snap
+end
+
+local function applyStats(stats, snap)
+    local rc = stats.recoil
+    if type(rc) == "table" and snap.rc then
+        local s = snap.rc
+        if s.V             then rc.V             = s.V * mult("V") end
+        if s.H             then rc.H             = s.H * mult("H") end
+        if s.Random        then rc.Random        = s.Random * mult("H") end
+        if s.Bias          then rc.Bias          = s.Bias * mult("Bias") end
+        if s.First         then rc.First         = s.First * mult("First") end
+        if s.Recovery      then rc.Recovery      = math.clamp(s.Recovery * mult("Recovery"), 0, 1) end
+        if s.RecoverySpeed then rc.RecoverySpeed = s.RecoverySpeed * mult("RecoverySpeed") end
+        if s.Stand         then rc.Stand         = s.Stand * mult("Stand") end
+        if s.Crouch        then rc.Crouch        = s.Crouch * mult("Crouch") end
+        if s.Prone         then rc.Prone         = s.Prone * mult("Prone") end
+
+        if type(snap.pattern) == "table" then
+            local hm = mult("H")
+            rc.Pattern = (hm == 1) and snap.pattern or scalePattern(snap.pattern, hm)
+        end
+
+        local feel = rc.Feel
+        if type(feel) == "table" and snap.shake then
+            feel.Shake = snap.shake * mult("Shake")
+            feel.Roll  = snap.roll * mult("Roll")
+            feel.Climb = snap.climb * mult("Climb")   -- เกมบังคับช่วง 0.1-1
+            feel.Drift = snap.drift * mult("Drift")   -- เกมบังคับช่วง 0-0.95
+        end
+    end
+
+    local sp = stats.spread
+    if type(sp) == "table" and snap.sp then
+        local s = snap.sp
+        if s.Hip          then sp.Hip          = s.Hip * mult("SpHip") end
+        if s.Aim          then sp.Aim          = s.Aim * mult("SpAim") end
+        if s.ADS          then sp.ADS          = s.ADS * mult("SpADS") end
+        if s.Bloom        then sp.Bloom        = s.Bloom * mult("Bloom") end
+        if s.BloomMax     then sp.BloomMax     = s.BloomMax * mult("BloomMax") end
+        if s.BloomRecover then sp.BloomRecover = s.BloomRecover * mult("BloomRecover") end
+    end
+    if snap.sway then stats.sway = snap.sway * mult("Sway") end
+end
+
+local function applyAll()
+    applyGlobals()
+    for stats, snap in pairs(seen) do
+        pcall(applyStats, stats, snap)
+    end
+end
+
+local function register(stats)
+    local snap = seen[stats]
+    if not snap then
+        snap = snapshot(stats)
+        seen[stats] = snap
+    end
+    applyStats(stats, snap)
+end
+
+-- ดัก WeaponStats.get: ทุกครั้งที่เกมขอค่าปืนจะได้ค่าที่คูณแล้ว
+local origGet
+local statsHooked = false
+if type(WeaponStats) == "table" and type(WeaponStats.get) == "function" then
+    unlock(WeaponStats)
+    origGet = WeaponStats.get
+    statsHooked = pcall(function()
+        WeaponStats.get = function(a, b)
+            local stats = origGet(a, b)
+            if type(stats) == "table" then
+                local ok, err = pcall(register, stats)
+                if not ok then lastError = tostring(err) end
+            end
+            return stats
+        end
+    end)
+end
+
+local function restoreRecoil()
+    R.Enabled = false
+    applyAll()   -- คืนค่าเดิมทุกตาราง
+    if origGet and statsHooked then
+        pcall(function() WeaponStats.get = origGet end)
+    end
+end
+
+applyAll()
+
+----------------------------------------------------------------- UI: ESP tab
+local Tab = Window:Tab({ Title = "ESP" })
+
+local function addToggles(section, cfg, prefix)
+    local items = {
+        { key = "Name",      title = "Name" },
+        { key = "Box",       title = "Box" },
+        { key = "Highlight", title = "Highlight" },
+        { key = "Distance",  title = "Distance (studs)" },
+    }
+    for _, it in ipairs(items) do
+        section:Toggle({
+            Title    = it.title,
+            Default  = false,
+            Flag     = prefix .. it.key,
+            Callback = function(v) cfg[it.key] = v end,
+        })
+    end
+end
+
+addToggles(Tab:Section({ Title = "Player ESP" }), State.Player, "EspPlayer")
+addToggles(Tab:Section({ Title = "NPC ESP" }),    State.NPC,    "EspNPC")
+
+local StyleSection = Tab:Section({ Title = "Item / Vehicle style" })
+StyleSection:Dropdown({
+    Title = "Style", Values = { "Box", "Highlight", "Highlight (in model)" }, Default = "Box",
+    Flag = "EspStyle",
+    Callback = function(v) EspStyle = v or "Box" end,
+})
+StyleSection:Label({ Title = "Box = default (works). Highlight (in model) puts the effect inside the item/vehicle model." })
+StyleSection:Button({
+    Title = "Debug highlight",
+    Callback = function()
+        local okQ, quality = pcall(function() return settings().Rendering.QualityLevel end)
+        local okS, saved   = pcall(function()
+            return UserSettings():GetService("UserGameSettings").SavedQualityLevel
+        end)
+        local hls, enabled = 0, 0
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            if d:IsA("Highlight") then
+                hls += 1
+                if d.Enabled then enabled += 1 end
+            end
+        end
+        print("[CCEsp] style=", EspStyle, "itemToggle=", ItemState.Highlight, "lastError=", lastError)
+        print("[CCEsp] quality=", okQ and tostring(quality) or "n/a",
+            "saved=", okS and tostring(saved) or "n/a",
+            "| Highlights in Workspace:", hls, "enabled:", enabled)
+
+        local origin = getOrigin()
+        local best, bestD
+        for inst, e in pairs(Items) do
+            if e.anchor and origin then
+                local d = (e.anchor.Position - origin).Magnitude
+                if not bestD or d < bestD then best, bestD = inst, d end
+            end
+        end
+        if best then
+            local e = Items[best]
+            print("[CCEsp] nearest item:", best:GetFullName(), "dist=", math.floor(bestD * 10) / 10,
+                "category=", e.category, "passesFilter=", passesFilter(e))
+            print("[CCEsp] hl:", e.hl
+                and ("enabled=" .. tostring(e.hl.Enabled) .. " adornee=" .. tostring(e.hl.Adornee)
+                    .. " parent=" .. tostring(e.hl.Parent and e.hl.Parent:GetFullName())) or "none")
+            print("[CCEsp] box:", e.adorn
+                and ("visible=" .. tostring(e.adorn.Visible) .. " size=" .. tostring(e.adorn.Size)) or "none")
+        else
+            print("[CCEsp] ไม่มีไอเทมที่จับได้และมี anchor")
+        end
+    end,
+})
+
+local ItemSection = Tab:Section({ Title = "Item ESP" })
+ItemSection:Toggle({
+    Title = "Name", Default = false, Flag = "EspItemName",
+    Callback = function(v) ItemState.Name = v end,
+})
+ItemSection:Toggle({
+    Title = "Highlight", Default = false, Flag = "EspItemHighlight",
+    Callback = function(v) ItemState.Highlight = v end,
+})
+ItemSection:Toggle({
+    Title = "Distance (studs)", Default = false, Flag = "EspItemDistance",
+    Callback = function(v) ItemState.Distance = v end,
+})
+ItemSection:Slider({
+    Title = "Max distance", Min = 50, Max = 2000, Default = 300, Step = 25,
+    Flag = "EspItemMaxDist",
+    Callback = function(v) ItemState.MaxDist = v end,
+})
+ItemSection:Button({
+    Title = "Print scan",
+    Callback = function()
+        local counts, n, shown = {}, 0, 0
+        for inst, e in pairs(Items) do
+            n += 1
+            counts[e.category] = (counts[e.category] or 0) + 1
+            if shown < 8 then
+                shown += 1
+                print("[CCEsp] item:", inst:GetFullName())
+            end
+        end
+        local v = 0
+        for model in pairs(Vehicles) do
+            v += 1
+            if v <= 8 then print("[CCEsp] vehicle:", model:GetFullName()) end
+        end
+        local templates = 0
+        for _ in pairs(itemCat) do templates += 1 end
+        local parts = {}
+        for _, c in ipairs(CATEGORIES) do
+            table.insert(parts, c.key .. "=" .. (counts[c.key] or 0))
+        end
+        print(string.format("[CCEsp] templates=%d items=%d vehicles=%d | %s | lastError=%s",
+            templates, n, v, table.concat(parts, " "), tostring(lastError)))
+    end,
+})
+
+local VehicleSection = Tab:Section({ Title = "Vehicle ESP" })
+VehicleSection:Toggle({
+    Title = "Name", Default = false, Flag = "EspVehicleName",
+    Callback = function(v) VehicleState.Name = v end,
+})
+VehicleSection:Toggle({
+    Title = "Box / Highlight", Default = false, Flag = "EspVehicleBox",
+    Callback = function(v) VehicleState.Box = v end,
+})
+VehicleSection:Toggle({
+    Title = "Distance (studs)", Default = false, Flag = "EspVehicleDistance",
+    Callback = function(v) VehicleState.Distance = v end,
+})
+VehicleSection:Slider({
+    Title = "Max distance", Min = 100, Max = 3000, Default = 600, Step = 50,
+    Flag = "EspVehicleMaxDist",
+    Callback = function(v) VehicleState.MaxDist = v end,
+})
+
+----------------------------------------------------------------- UI: Item Filter tab
+local FilterTab = Window:Tab({ Title = "Item Filter" })
+
+local CatSection = FilterTab:Section({ Title = "Categories" })
+local catTitles, titleToKey, legend = {}, {}, {}
+for _, c in ipairs(CATEGORIES) do
+    table.insert(catTitles, c.title)
+    titleToKey[c.title] = c.key
+    table.insert(legend, c.title .. " = " .. c.cname)
+end
+local catDD = CatSection:Dropdown({
+    Title = "Show", Values = catTitles, Multi = true, Default = table.clone(catTitles),
+    Flag = "FilterCategories",
+    Callback = function(selected)
+        local on = {}
+        for _, t in ipairs(selected) do on[titleToKey[t]] = true end
+        for _, c in ipairs(CATEGORIES) do CategoryOn[c.key] = on[c.key] == true end
+    end,
+})
+CatSection:Button({ Title = "Select all", Callback = function() catDD:Set(table.clone(catTitles)) end })
+CatSection:Button({ Title = "Clear all",  Callback = function() catDD:Set({}) end })
+CatSection:Label({ Title = "Colors: " .. table.concat(legend, ", ") })
+
+local idsByGroup = {}
+for _, g in ipairs(GROUPS) do idsByGroup[g] = {} end
+for id, cat in pairs(itemCat) do
+    local info = catInfo[cat] or catInfo.Other
+    table.insert(idsByGroup[info.group], id)
+end
+
+for _, g in ipairs(GROUPS) do
+    local ids = idsByGroup[g]
+    if #ids > 0 then
+        local labelToId, labels = {}, {}
+        for _, id in ipairs(ids) do
+            local label = DISPLAY[id] or id
+            labelToId[label] = id
+            table.insert(labels, label)
+        end
+        table.sort(labels)
+
+        local section = FilterTab:Section({ Title = g .. " (specific items)" })
+        local dd = section:Dropdown({
+            Title = "Show", Values = labels, Multi = true, Default = table.clone(labels),
+            Flag = "FilterItems" .. (g:gsub("[^%w]", "")),
+            Callback = function(selected)
+                local chosen = {}
+                for _, label in ipairs(selected) do chosen[labelToId[label]] = true end
+                for _, id in ipairs(ids) do ItemOn[id] = chosen[id] == true end
+            end,
+        })
+        section:Button({ Title = "Select all", Callback = function() dd:Set(table.clone(labels)) end })
+        section:Button({ Title = "Clear all",  Callback = function() dd:Set({}) end })
+    end
+end
+
+----------------------------------------------------------------- UI: Recoil tab
+local RecoilTab = Window:Tab({ Title = "Recoil" })
+local sliders = {}
+
+local function setPct(key, value)
+    R[key] = value / 100
+    local s = sliders[key]
+    if s then pcall(function() s:Set(value) end) end
+end
+
+-- สไลเดอร์ % ของค่าเดิมในเกม (100% = เดิม, 0% = ไม่มี)
+local function pct(section, key, title, max)
+    sliders[key] = section:Slider({
+        Title = title, Min = 0, Max = max or 200, Default = 100, Step = 5, Suffix = "%",
+        Flag = "Rc_" .. key,
+        Callback = function(v)
+            R[key] = v / 100
+            applyAll()
+        end,
+    })
+end
+
+local StatusSection = RecoilTab:Section({ Title = "สถานะ / ตัวควบคุม" })
+StatusSection:Label({ Title = string.format(
+    "WeaponConfig: %s | WeaponStats: %s | RecoilPatterns: %s | hook get: %s",
+    WeaponConfig and "OK" or "FAIL", WeaponStats and "OK" or "FAIL",
+    RecoilPatterns and "OK" or "FAIL", statsHooked and "OK" or "FAIL") })
+StatusSection:Label({ Title = "เลื่อนเป็น % ของค่าเดิมในเกม 100% = เดิม, 0% = ไม่มีเลย หมวดที่เขียนว่า (สลับปืน) ต้องสลับอาวุธ 1 ครั้งหลังรันสคริปต์" })
+StatusSection:Toggle({
+    Title = "เปิดใช้การปรับแรงดีด", Default = true, Flag = "Rc_Enabled",
+    Callback = function(v)
+        R.Enabled = v
+        applyAll()
+    end,
+})
+StatusSection:Button({
+    Title = "ปิดแรงดีดทั้งหมด (0%)",
+    Callback = function()
+        for _, k in ipairs({ "V", "H", "Bias", "First", "Shake", "Roll" }) do setPct(k, 0) end
+        applyAll()
+    end,
+})
+StatusSection:Button({
+    Title = "รีเซ็ตทุกอย่างเป็น 100%",
+    Callback = function()
+        for key in pairs(sliders) do setPct(key, 100) end
+        applyAll()
+    end,
+})
+
+local ScaleSection = RecoilTab:Section({ Title = "สเกลรวมของเกม (มีผลทันที)" })
+pct(ScaleSection, "Scale_All",    "แรงดีดรวมทุกท่า")
+pct(ScaleSection, "Scale_Hip",    "ยิงจากเอว (Hip)")
+pct(ScaleSection, "Scale_Aim",    "โหมดเล็ง (Aim)")
+pct(ScaleSection, "Scale_ADS",    "ส่องกล้อง (ADS)")
+pct(ScaleSection, "Scale_Visual", "แรงสั่นของภาพปืน (Visual)")
+
+local GunSection = RecoilTab:Section({ Title = "แรงดีดของปืน (สลับปืน)" })
+pct(GunSection, "V",             "แรงดีดขึ้น (แนวตั้ง)")
+pct(GunSection, "H",             "แรงดีดซ้าย-ขวา (แนวนอน)")
+pct(GunSection, "Bias",          "เอียงไปข้างเดียว (Bias)")
+pct(GunSection, "First",         "แรงดีดนัดแรก")
+pct(GunSection, "Recovery",      "สัดส่วนกล้องกลับที่เดิมหลังหยุดยิง")
+pct(GunSection, "RecoverySpeed", "ความเร็วกล้องกลับที่เดิม", 300)
+pct(GunSection, "Climb",         "สัดส่วนกล้องที่ไต่ขึ้นจริง (Climb)")
+pct(GunSection, "Drift",         "การเลื่อนข้างสะสม (Drift)")
+pct(GunSection, "Shake",         "การสั่นของกล้อง")
+pct(GunSection, "Roll",          "การเอียงของกล้อง")
+
+local StanceSection = RecoilTab:Section({ Title = "ท่าทาง (สลับปืน)" })
+pct(StanceSection, "Stand",         "แรงดีดตอนยืน")
+pct(StanceSection, "Crouch",        "แรงดีดตอนย่อ")
+pct(StanceSection, "Prone",         "แรงดีดตอนหมอบ")
+pct(StanceSection, "VehicleRecoil", "แรงดีดตอนอยู่บนรถ (มีผลทันที)")
+
+local SpreadSection = RecoilTab:Section({ Title = "การกระจายกระสุน (สลับปืน)" })
+pct(SpreadSection, "SpHip",        "กระจายตอนยิงเอว")
+pct(SpreadSection, "SpAim",        "กระจายตอนเล็ง (Aim)")
+pct(SpreadSection, "SpADS",        "กระจายตอนส่องกล้อง")
+pct(SpreadSection, "Bloom",        "กระจายเพิ่มต่อนัด (Bloom)")
+pct(SpreadSection, "BloomMax",     "กระจายสะสมสูงสุด")
+pct(SpreadSection, "BloomRecover", "ความเร็วที่การกระจายลดลง", 300)
+pct(SpreadSection, "Sway",         "การส่ายของปืน (Sway)")
+
+local MoveSection = RecoilTab:Section({ Title = "กระจายตามการเคลื่อนไหว (มีผลทันที)" })
+pct(MoveSection, "Walk",          "ตอนเดิน")
+pct(MoveSection, "Run",           "ตอนวิ่ง")
+pct(MoveSection, "Jump",          "ตอนกระโดด")
+pct(MoveSection, "VehicleSpread", "ตอนอยู่บนรถ")
+
+----------------------------------------------------------------- unload
+local function cleanup()
+    running = false
+    for _, c in ipairs(conns) do c:Disconnect() end
+    table.clear(conns)
+    pcall(restoreRecoil)
+    folder:Destroy()
+    worldFolder:Destroy()
+    table.clear(Tracked)
+    table.clear(Items)
+    table.clear(Vehicles)
+end
+genv.CCEspUnload = cleanup
+
+local origDestroy = Window.Destroy
+Window.Destroy = function(self, ...)
+    cleanup()
+    return origDestroy(self, ...)
+end
