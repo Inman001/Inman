@@ -1,83 +1,94 @@
---// จดรายชื่อ ScreenGui ที่มีอยู่ก่อนโหลดไลบรารี ไว้หา GUI ของเมนูทีหลัง
-local PreGuis = {}
-do
-    local function snap(c)
-        if not c then return end
-        for _, g in ipairs(c:GetChildren()) do
-            if g:IsA("ScreenGui") then PreGuis[g] = true end
-        end
-    end
-    pcall(function() if gethui then snap(gethui()) end end)
-    pcall(function() snap(game:GetService("CoreGui")) end)
-    pcall(function()
-        local lp = game:GetService("Players").LocalPlayer
-        snap(lp and lp:FindFirstChildOfClass("PlayerGui"))
-    end)
-end
-
-local okUI, UI = pcall(function()
-    return loadstring(game:HttpGet(
-        "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
-    ))()
-end)
-if not okUI or not UI then
-    warn("[LarbHub] โหลด LarbUI ไม่สำเร็จ: " .. tostring(UI))
-    return
-end
+local UI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
+))()
 
 --// ==========================================
---// ตัวแปรพื้นฐาน
+--// ตัวแปรพื้นฐาน + ระบบล้างตัวเก่าเมื่อรันซ้ำ
 --// ==========================================
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
-local G = (getgenv and getgenv()) or _G
+local env = (getgenv and getgenv()) or _G
 
---// ถอนของรอบก่อนถ้ารันซ้ำ
-if G.LarbHubUnload then pcall(G.LarbHubUnload) end
+pcall(function() if env.LarbCleanup then env.LarbCleanup() end end)
 
-local Alive = true
-local Cleanup = { conns = {}, steps = {}, drawings = {} }
+local Connections = {}
 local function track(conn)
-    table.insert(Cleanup.conns, conn)
+    table.insert(Connections, conn)
     return conn
 end
 
---// ==========================================
---// แคชเพื่อน (ดึงล่วงหน้า แล้วอ่านอย่างเดียว) + เช็คทีม
---// ==========================================
-local AimFriendCache = {}
+local AIM_RENDER_NAME = "AimMasterUpdateLoop_Mobile"
+local ESP_RENDER_NAME = "ESPUpdateLoop_Mobile"
+pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
+pcall(function() RunService:UnbindFromRenderStep(ESP_RENDER_NAME) end)
 
-local function prefetchFriend(p)
-    if p == LocalPlayer or AimFriendCache[p.UserId] ~= nil then return end
-    task.spawn(function()
-        local ok, res = pcall(function()
-            return LocalPlayer:IsFriendsWith(p.UserId)
-        end)
-        AimFriendCache[p.UserId] = (ok and res == true) or false
-    end)
+--// ตำแหน่งต้นทางที่ใช้วัดระยะ (ตัวเรา ถ้าไม่มีใช้กล้อง)
+local function getOrigin()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if root then return root.Position end
+    local cam = Workspace.CurrentCamera
+    return cam and cam.CFrame.Position or Vector3.new(0, 0, 0)
 end
 
+--// แคชเพื่อน ใช้ร่วมกันทั้งสองเอมบอท
+local FriendCache = {}
 local function isFriend(player)
-    return AimFriendCache[player.UserId] == true
+    if FriendCache[player.UserId] == nil then
+        local ok, result = pcall(function()
+            return LocalPlayer:IsFriendsWith(player.UserId)
+        end)
+        FriendCache[player.UserId] = ok and result or false
+    end
+    return FriendCache[player.UserId]
 end
-
--- เกมที่ไม่มีทีม Team เป็น nil ทุกคน ห้ามนับเป็นทีมเดียวกัน
-local function sameTeam(p)
-    return p.Team ~= nil and p.Team == LocalPlayer.Team
-end
-
-for _, p in ipairs(Players:GetPlayers()) do prefetchFriend(p) end
-track(Players.PlayerAdded:Connect(prefetchFriend))
 track(Players.PlayerRemoving:Connect(function(p)
-    AimFriendCache[p.UserId] = nil
+    FriendCache[p.UserId] = nil
 end))
 
---// ==========================================
---// GUI สำหรับวาดองค์ประกอบในเกม
---// ==========================================
+--// ทีมเดียวกัน: ต้องมีทีมจริงทั้งคู่ (กันบั๊ก nil == nil ในเกมที่ไม่มีทีม)
+local function isTeammate(player)
+    return player.Team ~= nil and player.Team == LocalPlayer.Team
+end
+
+--// เช็คกำแพง ใช้ร่วมกัน: bypassWall = true แปลว่าข้าม
+local function raycastVisible(targetPart, targetCharacter, bypassWall)
+    if bypassWall then return true end
+    if not targetPart then return false end
+
+    local cam = Workspace.CurrentCamera
+    local filter = {}
+    if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
+    if targetCharacter then table.insert(filter, targetCharacter) end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+
+    local currentOrigin = cam.CFrame.Position
+    for _ = 1, 5 do
+        params.FilterDescendantsInstances = filter
+        local remainingDir = targetPart.Position - currentOrigin
+        if remainingDir.Magnitude < 0.01 then return true end
+        local result = Workspace:Raycast(currentOrigin, remainingDir, params)
+        if not result then return true end
+
+        local hitPart = result.Instance
+        if hitPart.Transparency >= 0.5 or not hitPart.CanCollide then
+            currentOrigin = result.Position + (remainingDir.Unit * 0.1)
+            table.insert(filter, hitPart)
+        else
+            return false
+        end
+    end
+    return false
+end
+
+--// GUI สำหรับวาดในเกม (วง FOV, จุดเล็ง, ESP, ไฮไลท์)
+--// IgnoreGuiInset = true: พิกัดของ GUI ตรงกับพิกัด viewport ที่ WorldToViewportPoint ใช้
 local GAME_UI_NAME = "PrivateFeatureUI_Mobile"
 local OldGameUI = LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(GAME_UI_NAME)
 if OldGameUI then OldGameUI:Destroy() end
@@ -90,117 +101,7 @@ ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
 --// ==========================================
---// เช็คกำแพง (ใช้ร่วม Aimbot และ Silent Aim) + แคชต่อเฟรม
---// ==========================================
-local visCache = {}
-local function beginFrameCache()
-    table.clear(visCache)
-end
-
--- state ของ Silent Aim ประกาศตรงนี้ เพราะเช็คกำแพงต้องใช้ธง InRay
-local SilentState = G.LarbSilentState or {}
-G.LarbSilentState = SilentState
-SilentState.InRay = false
-
--- WALL_STRICT = true : ชิ้นส่วนที่ Transparency < WALL_INVISIBLE บังเสมอ ไม่ดู CanCollide
--- WALL_STRICT = false: กฎเดิม (โปร่ง >= 0.5 หรือ CanCollide = false ถือว่าไม่บัง)
-local WALL_STRICT    = true
-local WALL_INVISIBLE = 0.9
-
-local WallDebug = false
-local wallDebugLast = setmetatable({}, { __mode = "k" })
-
--- เรย์ของสคริปต์เอง เรียกแบบ Workspace.Raycast(Workspace, ...) ไม่ใช่ ":" จะไม่เข้า hook __namecall
--- และตั้งธง InRay ซ้ำอีกชั้น กัน hook ของ Silent Aim ดัดเรย์เช็คกำแพงของเราเอง
--- คืน ok, result ; ok = false แปลว่าเรย์ error (ห้ามตีความเป็น "ไม่มีอะไรบัง")
-local function internalRaycast(origin, direction, params)
-    SilentState.InRay = true
-    local ok, result = pcall(Workspace.Raycast, Workspace, origin, direction, params)
-    SilentState.InRay = false
-    return ok, result
-end
-
-local function partBlocks(part)
-    if WALL_STRICT then
-        return part.Transparency < WALL_INVISIBLE
-    end
-    return not (part.Transparency >= 0.5 or not part.CanCollide)
-end
-
--- bypassWall = true แปลว่าข้ามการเช็คกำแพง
-local function raycastVisible(targetPart, targetCharacter, bypassWall)
-    if bypassWall then return true end
-    if not targetPart then return false end
-
-    local cached = visCache[targetPart]
-    if cached ~= nil then return cached end
-
-    local cam = Workspace.CurrentCamera
-    if not cam then return false end
-
-    -- ตัดกล้องออกด้วย เกมยิงปืนมักเก็บ viewmodel ไว้ใต้ Camera
-    local filter = { cam }
-    if LocalPlayer.Character then table.insert(filter, LocalPlayer.Character) end
-    if targetCharacter then table.insert(filter, targetCharacter) end
-
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.IgnoreWater = true
-
-    local visible = false
-    local blocker = nil
-    local origin = cam.CFrame.Position
-    local goal = targetPart.Position
-
-    for _ = 1, 8 do
-        params.FilterDescendantsInstances = filter
-        local direction = goal - origin
-        if direction.Magnitude < 0.05 then
-            visible = true
-            break
-        end
-
-        local ok, result = internalRaycast(origin, direction, params)
-        if not ok then break end
-        if not result then
-            visible = true
-            break
-        end
-
-        local hit = result.Instance
-        if partBlocks(hit) then
-            blocker = hit
-            break
-        end
-        -- ชิ้นที่ไม่บัง: ใส่ filter แล้วยิงจากจุดเดิมใหม่
-        table.insert(filter, hit)
-    end
-
-    visCache[targetPart] = visible
-
-    if WallDebug then
-        local now = os.clock()
-        local last = wallDebugLast[targetPart]
-        if not last or last.v ~= visible or now - last.t > 1 then
-            wallDebugLast[targetPart] = { v = visible, t = now }
-            if visible then
-                print("[WallCheck] เห็น  : " .. targetPart:GetFullName())
-            elseif blocker then
-                print(string.format(
-                    "[WallCheck] บัง   : %s | ตัวบัง = %s [%s] Transparency=%.2f CanCollide=%s CanQuery=%s",
-                    targetPart:GetFullName(), blocker:GetFullName(), blocker.ClassName,
-                    blocker.Transparency, tostring(blocker.CanCollide), tostring(blocker.CanQuery)))
-            else
-                print("[WallCheck] บัง   : " .. targetPart:GetFullName() .. " | ไม่ทราบตัวบัง (เรย์ซ้อนเกิน 8 ชั้น หรือ error)")
-            end
-        end
-    end
-
-    return visible
-end
-
---// ==========================================
---// หน้าต่างหลัก (LarbUI-v2)
+--// หน้าต่างหลัก
 --// ==========================================
 local Window = UI:CreateWindow({
     Title  = "Larb-HUB",
@@ -209,65 +110,11 @@ local Window = UI:CreateWindow({
 })
 
 --// ==========================================
---// ล็อกขนาดตัวหนังสือของเมนู ไม่ให้ขยายตามตั้งค่า "ขนาดตัวอักษร" ของ Roblox
---// ใช้ UITextSizeConstraint (Min = Max = TextSize) กับ Label/Button/TextBox ของเมนู
---// ข้ามตัวที่เปิด TextScaled และตัวที่มี constraint อยู่แล้ว
+--// แท็บ 1 : Aimbot (หมุนกล้อง)
 --// ==========================================
-local function lockTextSize(obj)
-    if not obj.Parent then return end
-    if not (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) then return end
-    if obj.TextScaled or obj:FindFirstChildOfClass("UITextSizeConstraint") then return end
-
-    local size = math.clamp(obj.TextSize, 1, 100)
-    local c = Instance.new("UITextSizeConstraint")
-    c.MaxTextSize = size
-    c.MinTextSize = size
-    c.Parent = obj
-end
-
-local lockedRoots = {}
--- allowDiff = true: นับ ScreenGui ใหม่ใน CoreGui/gethui ที่โผล่หลังจดรายชื่อว่าเป็นของเมนูด้วย
--- (ใช้เฉพาะรอบแรกหลัง CreateWindow) รอบหลัง ๆ หาจากชื่อ "CCUI" เท่านั้น
-local function lockMenuText(allowDiff)
-    local containers = {}
-    pcall(function() if gethui then table.insert(containers, gethui()) end end)
-    pcall(function() table.insert(containers, game:GetService("CoreGui")) end)
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg then table.insert(containers, pg) end
-
-    for _, container in ipairs(containers) do
-        pcall(function()
-            for _, g in ipairs(container:GetChildren()) do
-                if g:IsA("ScreenGui") and g ~= ScreenGui and not lockedRoots[g] then
-                    local byName = (g.Name == "CCUI")
-                    local byDiff = allowDiff and not PreGuis[g] and container ~= pg
-                    if byName or byDiff then
-                        lockedRoots[g] = true
-                        for _, d in ipairs(g:GetDescendants()) do lockTextSize(d) end
-                        -- defer: ไลบรารีมักตั้ง TextSize หลังใส่ Parent
-                        track(g.DescendantAdded:Connect(function(d)
-                            task.defer(lockTextSize, d)
-                        end))
-                    end
-                end
-            end
-        end)
-    end
-end
-
-lockMenuText(true)
-
---// ==========================================
---// แท็บ 1 : Aimbot
---// ==========================================
-local TAB_ICON = "rbxassetid://90110909075550"
-local TabAim = Window:Tab({ Title = "Aimbot", Icon = TAB_ICON })
-
+local TabAim = Window:Tab({ Title = "Aimbot" })
 local AimToggles  = TabAim:Section({ Title = "เปิด/ปิด" })
 local AimSettings = TabAim:Section({ Title = "ตั้งค่า" })
-
-local AIM_RENDER_NAME = "AimMasterUpdateLoop_Mobile"
-pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
 
 local AimNormalEnabled   = false
 local AimSmoothEnabled   = false
@@ -276,8 +123,9 @@ local AimTeamCheck       = true
 local AimFriendCheck     = true
 local AimLockedTarget    = nil
 local AimFOVRadius       = 100
+local AimMaxDistance     = 1000 -- ระยะไกลสุด (studs)
 
-local AimTargetMode = 1 -- 1=หัว, 2=ลำตัว, 3=หัว/ลำตัว
+local AimTargetMode = 1 -- 1=หัว, 2=ลำตัว, 3=ลำตัว แล้วค่อยหัว
 local AimTargetModeByName = { ["หัว"] = 1, ["ลำตัว"] = 2, ["หัว/ลำตัว"] = 3 }
 
 local AimHorizontalSmooth = 75
@@ -301,35 +149,25 @@ AimToggles:Toggle({
     Default = false,
     Callback = function(state) AimNormalEnabled = state end
 })
-
 AimToggles:Toggle({
     Title = "Aimbot Smooth",
     Default = false,
     Callback = function(state) AimSmoothEnabled = state end
 })
-
 AimToggles:Toggle({
-    Title = "เช็คกำแพง",
-    Default = true,
-    Callback = function(state) AimWallbangEnabled = not state end -- เปิดเช็ค = ไม่ทะลุ
+    Title = "เล็งทะลุกำแพง",
+    Default = false,
+    Callback = function(state) AimWallbangEnabled = state end
 })
-
 AimToggles:Toggle({
     Title = "ไม่เล็งทีมตัวเอง",
     Default = true,
     Callback = function(state) AimTeamCheck = state end
 })
-
 AimToggles:Toggle({
     Title = "ไม่เล็งเพื่อน",
     Default = true,
     Callback = function(state) AimFriendCheck = state end
-})
-
-AimToggles:Toggle({
-    Title = "ดีบักเช็คกำแพง (ใช้กับ Aimbot + Silent Aim ดูผลที่ F9)",
-    Default = false,
-    Callback = function(state) WallDebug = state end
 })
 
 AimSettings:Dropdown({
@@ -338,66 +176,75 @@ AimSettings:Dropdown({
     Default = "หัว",
     Callback = function(option) AimTargetMode = AimTargetModeByName[option] or 1 end
 })
-
 AimSettings:Slider({
-    Title = "ขนาด FOV (เล็งปกติ)",
+    Title = "ระยะไกลสุดที่เล็งได้",
+    Min = 10, Max = 5000, Default = 1000, Step = 10, Suffix = " studs",
+    Callback = function(value) AimMaxDistance = value end
+})
+AimSettings:Slider({
+    Title = "ขนาด FOV",
     Min = 20, Max = 400, Default = 100, Step = 5, Suffix = "px",
     Callback = function(value)
         AimFOVRadius = value
         AimFOVCircle.Size = UDim2.fromOffset(value * 2, value * 2)
     end
 })
-
 AimSettings:Slider({
     Title = "Smooth แนวนอน",
     Min = 0, Max = 150, Default = 75,
     Callback = function(value) AimHorizontalSmooth = value end
 })
-
 AimSettings:Slider({
     Title = "Smooth แนวตั้ง",
     Min = 0, Max = 150, Default = 75,
     Callback = function(value) AimVerticalSmooth = value end
 })
 
---// ---------- ตรรกะเล็ง (Aimbot) ----------
-local function aimIsSameTeam(targetCharacter)
-    if not AimTeamCheck then return false end
-    local targetPlayer = Players:GetPlayerFromCharacter(targetCharacter)
-    return targetPlayer ~= nil and sameTeam(targetPlayer)
-end
-
-local function aimIsFriend(targetCharacter)
-    if not AimFriendCheck then return false end
-    local targetPlayer = Players:GetPlayerFromCharacter(targetCharacter)
-    return targetPlayer ~= nil and isFriend(targetPlayer)
-end
-
-local function aimGetPoint(character)
-    local head  = character:FindFirstChild("Head")
-    local torso = character:FindFirstChild("UpperTorso")
+--// ---------- ตรรกะ Aimbot ----------
+local function aimGetTorso(character)
+    return character:FindFirstChild("UpperTorso")
         or character:FindFirstChild("Torso")
         or character:FindFirstChild("HumanoidRootPart")
-
-    if AimTargetMode == 1 then
-        if head and raycastVisible(head, character, AimWallbangEnabled) then return head.Position end
-    elseif AimTargetMode == 2 then
-        if torso and raycastVisible(torso, character, AimWallbangEnabled) then return torso.Position end
-    elseif AimTargetMode == 3 then
-        if torso and raycastVisible(torso, character, AimWallbangEnabled) then return torso.Position end
-        if head and raycastVisible(head, character, AimWallbangEnabled) then return head.Position end
-    end
-    return nil
 end
 
-local function aimIsValidCharacter(character)
+-- ตรวจเบื้องต้น (ไม่ยิง raycast): ยังมีชีวิต, ไม่ใช่ทีม/เพื่อน
+local function aimBasicValid(character)
     if not character or not character.Parent then return false end
     local humanoid = character:FindFirstChildOfClass("Humanoid")
     local root = character:FindFirstChild("HumanoidRootPart")
     if not humanoid or not root or humanoid.Health <= 0 then return false end
-    if aimIsSameTeam(character) then return false end
-    if aimIsFriend(character) then return false end
-    return aimGetPoint(character) ~= nil
+
+    local player = Players:GetPlayerFromCharacter(character)
+    if player then
+        if AimTeamCheck and isTeammate(player) then return false end
+        if AimFriendCheck and isFriend(player) then return false end
+    end
+    return true
+end
+
+-- จุดเล็งจริง: เช็คระยะก่อน แล้วค่อยยิง raycast
+local function aimGetPoint(character)
+    local head  = character:FindFirstChild("Head")
+    local torso = aimGetTorso(character)
+
+    local candidates = {}
+    if AimTargetMode == 1 then
+        if head then table.insert(candidates, head) end
+    elseif AimTargetMode == 2 then
+        if torso then table.insert(candidates, torso) end
+    else
+        if torso then table.insert(candidates, torso) end
+        if head then table.insert(candidates, head) end
+    end
+
+    local origin = getOrigin()
+    for _, part in ipairs(candidates) do
+        if (part.Position - origin).Magnitude <= AimMaxDistance
+            and raycastVisible(part, character, AimWallbangEnabled) then
+            return part.Position
+        end
+    end
+    return nil
 end
 
 local function aimGetScreenCenter()
@@ -405,29 +252,31 @@ local function aimGetScreenCenter()
     return Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
 end
 
-local function aimGetClosestTarget()
-    local cam = Workspace.CurrentCamera
-    local closestCharacter = nil
-    local closestDistance = AimFOVRadius
-    local center = aimGetScreenCenter()
+-- คืนค่า (ตัวละคร, จุดเล็ง)
+local function aimGetClosestTarget(cam, center)
+    local bestChar, bestPoint, bestDist = nil, nil, AimFOVRadius
 
     for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and aimIsValidCharacter(player.Character) then
-            local aimPoint = aimGetPoint(player.Character)
-            if aimPoint then
-                local screenPosition, onScreen = cam:WorldToViewportPoint(aimPoint)
+        local character = player.Character
+        if player ~= LocalPlayer and aimBasicValid(character) then
+            -- กรองด้วยตำแหน่งบนจอก่อน จะได้ไม่ยิง raycast ให้คนนอกวง
+            local quick = (AimTargetMode == 1) and character:FindFirstChild("Head") or aimGetTorso(character)
+            if quick then
+                local sp, onScreen = cam:WorldToViewportPoint(quick.Position)
                 if onScreen then
-                    local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - center).Magnitude
-                    if distance < closestDistance then
-                        closestDistance = distance
-                        closestCharacter = player.Character
+                    local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                    if dist < bestDist then
+                        local point = aimGetPoint(character)
+                        if point then
+                            bestChar, bestPoint, bestDist = character, point, dist
+                        end
                     end
                 end
             end
         end
     end
 
-    return closestCharacter
+    return bestChar, bestPoint
 end
 
 local function aimParseSmooth(V)
@@ -455,22 +304,14 @@ local function aimShortestAngle(current, target)
     return (target - current + math.pi) % (math.pi * 2) - math.pi
 end
 
--- alpha เดิมถูกปรับไว้ที่ 60 FPS ให้ผลเท่ากันทุกเฟรมเรต
-local function alphaForDt(alpha, dt)
-    if alpha >= 1 then return 1 end
-    return 1 - (1 - alpha) ^ (math.clamp(dt, 0, 0.1) * 60)
-end
-
-RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
-    if not Alive or not ScreenGui or not ScreenGui.Parent then
+RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
+    if not ScreenGui or not ScreenGui.Parent then
         RunService:UnbindFromRenderStep(AIM_RENDER_NAME)
         return
     end
 
     local cam = Workspace.CurrentCamera
     if not cam then return end
-
-    beginFrameCache()
 
     local center = aimGetScreenCenter()
     AimFOVCircle.Position = UDim2.fromOffset(center.X, center.Y)
@@ -482,76 +323,59 @@ RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 
         return
     end
 
+    -- ตรวจเป้าที่ล็อกอยู่: ยังใช้ได้ไหม / ยังอยู่ในวง FOV และระยะไหม
+    local aimPoint = nil
     if AimLockedTarget then
-        local humanoid = AimLockedTarget:FindFirstChildOfClass("Humanoid")
-        if not AimLockedTarget.Parent or (humanoid and humanoid.Health <= 0) then
-            AimLockedTarget = nil
+        if aimBasicValid(AimLockedTarget) then
+            aimPoint = aimGetPoint(AimLockedTarget)
         end
-    end
-
-    if AimLockedTarget then
-        local aimPoint = aimGetPoint(AimLockedTarget)
         if aimPoint then
-            local screenPosition, onScreen = cam:WorldToViewportPoint(aimPoint)
-            if onScreen then
-                local distance = (Vector2.new(screenPosition.X, screenPosition.Y) - center).Magnitude
-                if distance > AimFOVRadius then AimLockedTarget = nil end
-            else
-                AimLockedTarget = nil
+            local sp, onScreen = cam:WorldToViewportPoint(aimPoint)
+            if not onScreen or (Vector2.new(sp.X, sp.Y) - center).Magnitude > AimFOVRadius then
+                aimPoint = nil
             end
-        else
-            AimLockedTarget = nil
         end
+        if not aimPoint then AimLockedTarget = nil end
     end
 
     if not AimLockedTarget then
-        AimLockedTarget = aimGetClosestTarget()
+        AimLockedTarget, aimPoint = aimGetClosestTarget(cam, center)
     end
 
-    if AimLockedTarget then
-        local aimPoint = aimGetPoint(AimLockedTarget)
-        if aimPoint then
-            local currentCFrame = cam.CFrame
-            local rootPart = AimLockedTarget:FindFirstChild("HumanoidRootPart")
-            local targetVelocity = rootPart and (rootPart.AssemblyLinearVelocity or rootPart.Velocity) or Vector3.new(0, 0, 0)
+    if AimLockedTarget and aimPoint then
+        local currentCFrame = cam.CFrame
+        local rootPart = AimLockedTarget:FindFirstChild("HumanoidRootPart")
+        local targetVelocity = rootPart and rootPart.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
 
-            local alphaX, predX = aimParseSmooth(AimHorizontalSmooth)
-            local alphaY, predY = aimParseSmooth(AimVerticalSmooth)
+        local alphaX, predX = aimParseSmooth(AimHorizontalSmooth)
+        local alphaY, predY = aimParseSmooth(AimVerticalSmooth)
 
-            if AimNormalEnabled then
-                alphaX, alphaY = 1, 1
-                predX, predY = 0, 0
-            else
-                alphaX = alphaForDt(alphaX, dt)
-                alphaY = alphaForDt(alphaY, dt)
-            end
-
-            local finalAimPosition = Vector3.new(
-                aimPoint.X + (targetVelocity.X * predX * 0.22),
-                aimPoint.Y + (targetVelocity.Y * predY * 0.22),
-                aimPoint.Z + (targetVelocity.Z * predX * 0.22)
-            )
-
-            local targetLookCFrame = CFrame.lookAt(currentCFrame.Position, finalAimPosition)
-            local currentX, currentY = currentCFrame:ToEulerAnglesYXZ()
-            local targetX, targetY   = targetLookCFrame:ToEulerAnglesYXZ()
-
-            local nextX = currentX + aimShortestAngle(currentX, targetX) * alphaY
-            local nextY = currentY + aimShortestAngle(currentY, targetY) * alphaX
-
-            cam.CFrame = CFrame.new(currentCFrame.Position) * CFrame.fromEulerAnglesYXZ(nextX, nextY, 0)
+        if AimNormalEnabled then
+            alphaX, alphaY = 1, 1
+            predX, predY = 0, 0
         end
+
+        local finalAimPosition = Vector3.new(
+            aimPoint.X + (targetVelocity.X * predX * 0.22),
+            aimPoint.Y + (targetVelocity.Y * predY * 0.22),
+            aimPoint.Z + (targetVelocity.Z * predX * 0.22)
+        )
+
+        local targetLookCFrame = CFrame.lookAt(currentCFrame.Position, finalAimPosition)
+        local currentX, currentY = currentCFrame:ToEulerAnglesYXZ()
+        local targetX, targetY   = targetLookCFrame:ToEulerAnglesYXZ()
+
+        local nextX = currentX + aimShortestAngle(currentX, targetX) * alphaY
+        local nextY = currentY + aimShortestAngle(currentY, targetY) * alphaX
+
+        cam.CFrame = CFrame.new(currentCFrame.Position) * CFrame.fromEulerAnglesYXZ(nextX, nextY, 0)
     end
 end)
-table.insert(Cleanup.steps, AIM_RENDER_NAME)
 
 --// ==========================================
---// แท็บ 2 : Silent Aim (แยกจาก Aimbot)
---// ต้องใช้ executor ที่มี hookmetamethod, newcclosure, checkcaller, getnamecallmethod
---// วง FOV / เส้น ต้องใช้ Drawing เพิ่ม
+--// แท็บ 2 : Silent Aim (แยกของตัวเอง)
 --// ==========================================
-local TabSilent = Window:Tab({ Title = "Silent Aim", Icon = TAB_ICON })
-
+local TabSilent = Window:Tab({ Title = "Silent Aim" })
 local SilentToggles  = TabSilent:Section({ Title = "เปิด/ปิด" })
 local SilentSettings = TabSilent:Section({ Title = "ตั้งค่า" })
 
@@ -563,6 +387,7 @@ local function silentExists(name)
     return ok and found == true
 end
 
+local SilentAlive = true
 local SilentHooksOK = true
 for _, name in ipairs({ "hookmetamethod", "newcclosure", "checkcaller", "getnamecallmethod" }) do
     if not silentExists(name) then
@@ -571,95 +396,73 @@ for _, name in ipairs({ "hookmetamethod", "newcclosure", "checkcaller", "getname
     end
 end
 
-local SilentDrawingOK = silentExists("Drawing")
-if not SilentDrawingOK then
-    warn("[SilentAim] executor ไม่รองรับ Drawing: วง FOV และเส้นจะไม่แสดง (ตัว Silent Aim ยังทำงานได้)")
-end
-
--- state ที่ hook อ่านตอนรัน hook ลงครั้งเดียวแล้ว state นี้ถูกสลับตามรอบรัน
-SilentState.Target = nil
-SilentState.Mouse  = LocalPlayer:GetMouse()
+local SilentMouse = LocalPlayer:GetMouse()
 
 local SilentConfig = {
     Enabled     = false,
     ShowFov     = false,
-    ShowLine    = false,
     FovRadius   = 150,
+    MaxDistance = 1000, -- ระยะไกลสุด (studs)
     AimPart     = "Head",
     TeamCheck   = false,
     FriendCheck = false,
-    Wallbang    = false, -- false = เช็คกำแพงจริง, true = ทะลุกำแพงได้
-    Segments    = 48,
+    Wallbang    = false,
 }
 
-local SilentFovLines = {}
-local SilentTracer = nil
-local SilentFovShown = false
+local SilentTarget = nil -- BasePart ของเป้าปัจจุบัน
 
-if SilentDrawingOK then
-    local okDraw, errDraw = pcall(function()
-        for i = 1, SilentConfig.Segments do
-            local line = Drawing.new("Line")
-            line.Thickness = 1.5
-            line.Color     = Color3.fromRGB(255, 255, 255)
-            line.Visible   = false
-            SilentFovLines[i] = line
-            table.insert(Cleanup.drawings, line)
-        end
-        SilentTracer = Drawing.new("Line")
-        SilentTracer.Thickness = 2
-        SilentTracer.Color     = Color3.fromRGB(255, 60, 60)
-        SilentTracer.Visible   = false
-        table.insert(Cleanup.drawings, SilentTracer)
-    end)
-    if not okDraw then
-        SilentDrawingOK = false
-        warn("[SilentAim] สร้าง Drawing ไม่ได้: " .. tostring(errDraw))
-    end
-end
+--// วง FOV (Frame ใน ScreenGui เดียวกับ Aimbot พิกัดตรงกับกลางจอจริง)
+local SilentFOVCircle = Instance.new("Frame")
+SilentFOVCircle.Name = "SilentFOVCircle"
+SilentFOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+SilentFOVCircle.BackgroundTransparency = 1
+SilentFOVCircle.Size = UDim2.fromOffset(SilentConfig.FovRadius * 2, SilentConfig.FovRadius * 2)
+SilentFOVCircle.Visible = false
+SilentFOVCircle.Parent = ScreenGui
+Instance.new("UICorner", SilentFOVCircle).CornerRadius = UDim.new(1, 0)
+local SilentFOVStroke = Instance.new("UIStroke", SilentFOVCircle)
+SilentFOVStroke.Thickness = 2
+SilentFOVStroke.Color = Color3.fromRGB(255, 255, 255)
+SilentFOVStroke.Transparency = 0.2
 
-local function silentSetFovVisible(v)
-    if SilentFovShown == v then return end
-    SilentFovShown = v
-    for _, line in ipairs(SilentFovLines) do line.Visible = v end
-end
+--// ไฮไลท์สีชมพูบนเป้าที่ Silent Aim ล็อกอยู่ (ทำงานเองโดยไม่ต้องเปิด ESP)
+local SilentHighlight = Instance.new("Highlight")
+SilentHighlight.Name = "SilentAimTargetHighlight"
+SilentHighlight.FillColor = Color3.fromRGB(255, 105, 180)
+SilentHighlight.OutlineColor = Color3.fromRGB(255, 182, 213)
+SilentHighlight.FillTransparency = 0.4
+SilentHighlight.OutlineTransparency = 0
+SilentHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+SilentHighlight.Enabled = false
+SilentHighlight.Parent = ScreenGui
 
-local function silentUpdateFovCircle(center)
-    local n, r = #SilentFovLines, SilentConfig.FovRadius
-    for i = 1, n do
-        local a1 = ((i - 1) / n) * math.pi * 2
-        local a2 = (i / n) * math.pi * 2
-        SilentFovLines[i].From = center + Vector2.new(math.cos(a1), math.sin(a1)) * r
-        SilentFovLines[i].To   = center + Vector2.new(math.cos(a2), math.sin(a2)) * r
-    end
-end
-
-local function silentIsValid(p)
+local function silentBasicValid(p)
     if p == LocalPlayer then return false end
-    if SilentConfig.TeamCheck and sameTeam(p) then return false end
+    if SilentConfig.TeamCheck and isTeammate(p) then return false end
     if SilentConfig.FriendCheck and isFriend(p) then return false end
 
     local char = p.Character
     if not char then return false end
     local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return false end
-
-    local part = char:FindFirstChild(SilentConfig.AimPart)
-    if not part then return false end
-
-    return raycastVisible(part, char, SilentConfig.Wallbang)
+    return hum ~= nil and hum.Health > 0
 end
 
+-- เช็ค FOV + ระยะก่อน แล้วค่อยยิง raycast เฉพาะคนที่เข้าเงื่อนไข
 local function silentGetTarget(cam, center)
     local best, bestDist = nil, SilentConfig.FovRadius
+    local origin = getOrigin()
+
     for _, p in ipairs(Players:GetPlayers()) do
-        if silentIsValid(p) then
-            local part = p.Character[SilentConfig.AimPart]
-            local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
-            if onScreen and screenPos.Z > 0 then
-                local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-                if dist <= bestDist then
-                    best, bestDist = part, dist
+        if silentBasicValid(p) then
+            local char = p.Character
+            local part = char:FindFirstChild(SilentConfig.AimPart)
+            if part and (part.Position - origin).Magnitude <= SilentConfig.MaxDistance then
+                local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                    if dist <= bestDist and raycastVisible(part, char, SilentConfig.Wallbang) then
+                        best, bestDist = part, dist
+                    end
                 end
             end
         end
@@ -669,161 +472,96 @@ end
 
 track(RunService.RenderStepped:Connect(function()
     local cam = Workspace.CurrentCamera
-    if not cam then
-        SilentState.Target = nil
-        return
-    end
-
-    beginFrameCache()
-
-    -- แคชให้ hook ใช้ ใน hook ห้ามเรียกเมธอดแบบ ":" เด็ดขาด
-    SilentState.CamPos  = cam.CFrame.Position
-    SilentState.Wallbang = SilentConfig.Wallbang
-    SilentState.CamLook = cam.CFrame.LookVector
-    local ch = LocalPlayer.Character
-    local hd = ch and ch:FindFirstChild("Head")
-    SilentState.HeadPos = hd and hd.Position or nil
+    if not cam then return end
 
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
     local active = SilentConfig.Enabled
 
-    SilentState.Target = active and silentGetTarget(cam, center) or nil
+    SilentTarget = active and silentGetTarget(cam, center) or nil
 
-    if SilentDrawingOK then
-        if active and SilentConfig.ShowFov then
-            silentUpdateFovCircle(center)
-            silentSetFovVisible(true)
-        else
-            silentSetFovVisible(false)
-        end
+    -- วง FOV
+    local showFov = active and SilentConfig.ShowFov
+    SilentFOVCircle.Visible = showFov
+    if showFov then
+        SilentFOVCircle.Position = UDim2.fromOffset(center.X, center.Y)
+        local d = SilentConfig.FovRadius * 2
+        SilentFOVCircle.Size = UDim2.fromOffset(d, d)
+    end
 
-        if active and SilentConfig.ShowLine and SilentState.Target then
-            local sp = cam:WorldToViewportPoint(SilentState.Target.Position)
-            SilentTracer.From    = center
-            SilentTracer.To      = Vector2.new(sp.X, sp.Y)
-            SilentTracer.Visible = true
-        elseif SilentTracer then
-            SilentTracer.Visible = false
+    -- ไฮไลท์ชมพูที่เป้า
+    local targetChar = SilentTarget and SilentTarget.Parent
+    if targetChar then
+        if SilentHighlight.Adornee ~= targetChar then
+            SilentHighlight.Adornee = targetChar
         end
+        SilentHighlight.Enabled = true
+    else
+        SilentHighlight.Enabled = false
+        SilentHighlight.Adornee = nil
     end
 end))
 
---// ---------- Hook (ลงครั้งเดียวต่อเซสชัน รันซ้ำไม่ซ้อน) ----------
--- ดัดเฉพาะเรย์ที่ต้นทางใกล้ตัวเรา และพุ่งไปทางที่กล้องมอง
--- เรย์กล้อง/เช็คพื้นของเกมจะไม่โดนดัด (ฮิวริสติก ยังไม่ได้ทดสอบกับเกมจริง)
-local function silentRayIsShot(S, origin, direction)
-    local mag = direction.Magnitude
-    local look, camPos = S.CamLook, S.CamPos
-    if mag < 1e-3 or not look or not camPos then return false end
-
-    -- dot คิดมือ ไม่ใช้ :Dot() เพราะจะทับชื่อ namecall
-    local dot = (direction.X * look.X + direction.Y * look.Y + direction.Z * look.Z) / mag
-    if dot < 0.9 then return false end
-
-    if (origin - camPos).Magnitude <= 15 then return true end
-    local head = S.HeadPos
-    return head ~= nil and (origin - head).Magnitude <= 15
+-- เปลี่ยนทิศ raycast เฉพาะที่ยิงออกมาจากแถวกล้อง/ตัวเรา (ไม่ยุ่งกับ raycast อื่นของเกม)
+local function silentNearShooter(origin)
+    local cam = Workspace.CurrentCamera
+    if cam and (origin - cam.CFrame.Position).Magnitude < 25 then return true end
+    return (origin - getOrigin()).Magnitude < 25
 end
+
+local silentOldIndex, silentOldNamecall
 
 if SilentHooksOK then
-    if not G.LarbIndexHooked then
-        local oldIndex
-        local okIndex, errIndex = pcall(function()
-            oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-                local S = G.LarbSilentState
-                if S and S.Target and self == S.Mouse and not checkcaller() then
-                    if key == "Hit" then
-                        return S.Target.CFrame
-                    elseif key == "Target" then
-                        return S.Target
-                    end
+    local okIndex, errIndex = pcall(function()
+        silentOldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+            if SilentAlive and self == SilentMouse and SilentTarget and not checkcaller() then
+                if key == "Hit" then
+                    return SilentTarget.CFrame
+                elseif key == "Target" then
+                    return SilentTarget
                 end
-                return oldIndex(self, key)
-            end))
-        end)
-        if okIndex then
-            G.LarbIndexHooked = true
-        else
-            warn("[SilentAim] hook __index พัง: " .. tostring(errIndex))
-        end
-    end
+            end
+            return silentOldIndex(self, key)
+        end))
+    end)
+    if not okIndex then warn("[SilentAim] hook __index พัง: " .. tostring(errIndex)) end
 
-    if not G.LarbNamecallHooked then
-        local oldNamecall
-        local setNc = setnamecallmethod or function() end
+    local okNc, errNc = pcall(function()
+        silentOldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            local method = getnamecallmethod()
 
-        local okNc, errNc = pcall(function()
-            oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-                local method = getnamecallmethod()
-                local S = G.LarbSilentState
-                local target = S and S.Target
-
-                if target and self == Workspace and not S.InRay and not checkcaller() then
-                    if method == "Raycast" then
-                        local origin, dir = ...
-                        if typeof(origin) == "Vector3" and typeof(dir) == "Vector3"
-                            and silentRayIsShot(S, origin, dir) then
-                            local toTarget = target.Position - origin
-                            if toTarget.Magnitude > 0 then
-                                local args = table.pack(...)
-                                args[2] = toTarget.Unit * dir.Magnitude
-
-                                if S.Wallbang and target.Parent then
-                                    -- เรย์ชนได้แค่ตัวละครเป้า กำแพงทุกชิ้นถูกข้าม
-                                    local orig = args[3]
-                                    local p = RaycastParams.new()
-                                    p.FilterType = Enum.RaycastFilterType.Include
-                                    p.FilterDescendantsInstances = { target.Parent }
-                                    if typeof(orig) == "RaycastParams" then
-                                        p.IgnoreWater = orig.IgnoreWater
-                                        p.CollisionGroup = orig.CollisionGroup
-                                    end
-                                    args[3] = p
-                                    if args.n < 3 then args.n = 3 end
-                                end
-
-                                setNc(method)
-                                return oldNamecall(self, table.unpack(args, 1, args.n))
-                            end
+            if SilentAlive and SilentTarget and self == Workspace and not checkcaller() then
+                if method == "Raycast" then
+                    local args = table.pack(...)
+                    local origin, dir = args[1], args[2]
+                    if typeof(origin) == "Vector3" and typeof(dir) == "Vector3"
+                        and silentNearShooter(origin) then
+                        local toTarget = SilentTarget.Position - origin
+                        if toTarget.Magnitude > 0 then
+                            args[2] = toTarget.Unit * dir.Magnitude
+                            return silentOldNamecall(self, table.unpack(args, 1, args.n))
                         end
+                    end
 
-                    elseif method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" then
-                        local ray = ...
-                        if typeof(ray) == "Ray" and silentRayIsShot(S, ray.Origin, ray.Direction) then
-                            local toTarget = target.Position - ray.Origin
-                            if toTarget.Magnitude > 0 then
-                                local newRay = Ray.new(ray.Origin, toTarget.Unit * ray.Direction.Magnitude)
-
-                                if S.Wallbang and target.Parent then
-                                    -- ใช้เวอร์ชัน Whitelist: ชนได้แค่ตัวละครเป้า
-                                    setNc("FindPartOnRayWithWhitelist")
-                                    return oldNamecall(self, newRay, { target.Parent })
-                                end
-
-                                local args = table.pack(...)
-                                args[1] = newRay
-                                setNc(method)
-                                return oldNamecall(self, table.unpack(args, 1, args.n))
-                            end
+                elseif method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" then
+                    local args = table.pack(...)
+                    local ray = args[1]
+                    if typeof(ray) == "Ray" and silentNearShooter(ray.Origin) then
+                        local toTarget = SilentTarget.Position - ray.Origin
+                        if toTarget.Magnitude > 0 then
+                            args[1] = Ray.new(ray.Origin, toTarget.Unit * ray.Direction.Magnitude)
+                            return silentOldNamecall(self, table.unpack(args, 1, args.n))
                         end
                     end
                 end
+            end
 
-                -- ทุกทางที่ไม่ดัดเรย์ ต้องคืนชื่อเมธอดก่อนส่งต่อ
-                setNc(method)
-                return oldNamecall(self, ...)
-            end))
-        end)
-        if okNc then
-            G.LarbNamecallHooked = true
-        else
-            warn("[SilentAim] hook __namecall พัง: " .. tostring(errNc))
-        end
-    end
+            return silentOldNamecall(self, ...)
+        end))
+    end)
+    if not okNc then warn("[SilentAim] hook __namecall พัง: " .. tostring(errNc)) end
 end
 
---// ---------- UI แท็บ Silent Aim ----------
 SilentToggles:Toggle({
     Title = "Silent Aim",
     Default = false,
@@ -834,35 +572,31 @@ SilentToggles:Toggle({
         SilentConfig.Enabled = state
     end
 })
-
 SilentToggles:Toggle({
     Title = "แสดงวง FOV",
     Default = false,
     Callback = function(state) SilentConfig.ShowFov = state end
 })
-
+-- ระบบเส้นบอกเป้าถูกถอดออกชั่วคราว ปุ่มนี้ไม่ทำงานจนกว่าจะแก้เสร็จ
 SilentToggles:Toggle({
-    Title = "แสดงเส้นบอกเป้า",
+    Title = "แสดงเส้นบอกเป้า (ปิดปรับปรุง)",
     Default = false,
-    Callback = function(state) SilentConfig.ShowLine = state end
+    Callback = function() end
 })
-
 SilentToggles:Toggle({
     Title = "ไม่เล็งทีมตัวเอง",
     Default = false,
     Callback = function(state) SilentConfig.TeamCheck = state end
 })
-
 SilentToggles:Toggle({
     Title = "ไม่เล็งเพื่อน",
     Default = false,
     Callback = function(state) SilentConfig.FriendCheck = state end
 })
-
 SilentToggles:Toggle({
-    Title = "เช็คกำแพง",
-    Default = true,
-    Callback = function(state) SilentConfig.Wallbang = not state end -- ปิดเช็ค = ยิงทะลุจริง
+    Title = "เล็งทะลุกำแพง",
+    Default = false,
+    Callback = function(state) SilentConfig.Wallbang = state end
 })
 
 SilentSettings:Dropdown({
@@ -871,32 +605,31 @@ SilentSettings:Dropdown({
     Default = "Head",
     Callback = function(option) SilentConfig.AimPart = option end
 })
-
+SilentSettings:Slider({
+    Title = "ระยะไกลสุดที่เล็งได้",
+    Min = 10, Max = 5000, Default = 1000, Step = 10, Suffix = " studs",
+    Callback = function(value) SilentConfig.MaxDistance = value end
+})
 SilentSettings:Slider({
     Title = "ขนาด FOV",
     Min = 20, Max = 400, Default = 150, Step = 5, Suffix = "px",
-    Callback = function(value) SilentConfig.FovRadius = value end
+    Callback = function(value)
+        SilentConfig.FovRadius = value
+        SilentFOVCircle.Size = UDim2.fromOffset(value * 2, value * 2)
+    end
 })
 
 --// ==========================================
 --// แท็บ 3 : ESP
 --// ==========================================
-local TabESP = Window:Tab({ Title = "ESP", Icon = "rbxassetid://135500314488976" })
+local TabESP = Window:Tab({ Title = "ESP" })
 local ESPToggles  = TabESP:Section({ Title = "เปิด/ปิด" })
 local ESPSettings = TabESP:Section({ Title = "ตั้งค่า" })
-
-local ESP_RENDER_NAME = "ESPUpdateLoop_Mobile"
-pcall(function() RunService:UnbindFromRenderStep(ESP_RENDER_NAME) end)
 
 local ESP_Normal    = false
 local ESP_Highlight = false
 local ESP_Dot       = false
 local ESP_Health    = false
-local ESP_Name      = false
-local ESP_Distance  = false
-local ESP_TagNear   = 22   -- ขนาดตัวอักษรป้ายเมื่ออยู่ใกล้สุด (px)
-local ESP_TagFar    = 9    -- ขนาดตัวอักษรป้ายเมื่ออยู่ไกลสุด (px)
-local ESP_TagRange  = 250  -- ระยะ (stud) ที่ขนาดลดถึงค่าไกลสุด
 local Dot_OffsetX   = 0
 local Dot_OffsetY   = 0
 local Dot_Size      = 4
@@ -913,38 +646,27 @@ Instance.new("UICorner", ESPDot).CornerRadius = UDim.new(1, 0)
 
 local HighlightCache = {}
 local HealthBarCache = {}
-local NameTagCache   = {}
+
+local function clearESP()
+    for char, hl in pairs(HighlightCache) do hl:Destroy(); HighlightCache[char] = nil end
+    for char, hb in pairs(HealthBarCache) do hb:Destroy(); HealthBarCache[char] = nil end
+end
 
 ESPToggles:Toggle({
     Title = "ESP ตามสีทีม",
     Default = false,
     Callback = function(state) ESP_Normal = state end
 })
-
 ESPToggles:Toggle({
     Title = "เล็งแล้วไฮไลท์ม่วงเข้ม (ต้องเปิดจุดเล็งด้วย)",
     Default = false,
     Callback = function(state) ESP_Highlight = state end
 })
-
 ESPToggles:Toggle({
     Title = "หลอดเลือด HP ข้างตัว",
     Default = false,
     Callback = function(state) ESP_Health = state end
 })
-
-ESPToggles:Toggle({
-    Title = "แสดงชื่อผู้ใช้ (ใหญ่/เล็กตามระยะ)",
-    Default = false,
-    Callback = function(state) ESP_Name = state end
-})
-
-ESPToggles:Toggle({
-    Title = "แสดงระยะทาง stud (ใหญ่/เล็กตามระยะ)",
-    Default = false,
-    Callback = function(state) ESP_Distance = state end
-})
-
 ESPToggles:Toggle({
     Title = "จุดเล็ง",
     Default = false,
@@ -956,166 +678,27 @@ ESPSettings:Slider({
     Min = -200, Max = 200, Default = 0,
     Callback = function(value) Dot_OffsetX = value end
 })
-
 ESPSettings:Slider({
     Title = "จุดเล็ง แกน Y",
     Min = -200, Max = 200, Default = 0,
     Callback = function(value) Dot_OffsetY = value end
 })
-
 ESPSettings:Slider({
     Title = "ขนาดจุดเล็ง",
     Min = 0, Max = 100, Default = 4,
     Callback = function(value) Dot_Size = value end
 })
 
-ESPSettings:Slider({
-    Title = "ขนาดป้าย เมื่ออยู่ใกล้สุด",
-    Min = 8, Max = 40, Default = 22, Suffix = "px",
-    Callback = function(value) ESP_TagNear = value end
-})
-
-ESPSettings:Slider({
-    Title = "ขนาดป้าย เมื่ออยู่ไกลสุด",
-    Min = 6, Max = 30, Default = 9, Suffix = "px",
-    Callback = function(value) ESP_TagFar = value end
-})
-
-ESPSettings:Slider({
-    Title = "ระยะที่ถึงขนาดไกลสุด",
-    Min = 50, Max = 1000, Default = 250, Step = 10, Suffix = " stud",
-    Callback = function(value) ESP_TagRange = value end
-})
-
---// ป้ายชื่อ + ระยะ เหนือหัวผู้เล่น
---// ขนาดตัวอักษรคิดจากระยะแบบเส้นตรง: ระยะ 0 = ESP_TagNear, ระยะ >= ESP_TagRange = ESP_TagFar
---// ตรงกลางไล่ขนาดเป็นเส้นตรง ทุกระยะจึงได้ขนาดต่างกัน ไม่ชนเพดานหรือพื้นเหมือนสูตรเก่า
-local NAMETAG_HEIGHT_HEAD = 3.6  -- stud เหนือกลางหัว (ปรับตรงนี้ถ้าอยากให้สูง/ต่ำกว่านี้)
-local NAMETAG_HEIGHT_ROOT = 5.2  -- stud เหนือ HumanoidRootPart ใช้เมื่อไม่มี Head
-local NAMETAG_WIDTH_PX    = 300
-
--- ตั้ง constraint ให้ตรงขนาด กัน Roblox ขยายตัวหนังสือตามตั้งค่า "ขนาดตัวอักษร"
-local function setConstraint(c, size)
-    if size > c.MaxTextSize then
-        c.MaxTextSize = size
-        c.MinTextSize = size
-    else
-        c.MinTextSize = size
-        c.MaxTextSize = size
-    end
-end
-
-local function createNameTag(adornee, offsetY)
-    local gui = Instance.new("BillboardGui")
-    gui.Name = "PlayerNameTag_ESP"
-    gui.AlwaysOnTop = true
-    gui.LightInfluence = 0
-    gui.Size = UDim2.fromOffset(NAMETAG_WIDTH_PX, 40)
-    gui.StudsOffsetWorldSpace = Vector3.new(0, offsetY, 0)
-    gui.Adornee = adornee
-    gui.Parent = ScreenGui
-
-    local holder = Instance.new("Frame")
-    holder.BackgroundTransparency = 1
-    holder.Size = UDim2.fromScale(1, 1)
-    holder.Parent = gui
-
-    -- Bottom: ถ้าซ่อนบรรทัดบน บรรทัดล่างยังอยู่ที่เดิม
-    local list = Instance.new("UIListLayout")
-    list.FillDirection = Enum.FillDirection.Vertical
-    list.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    list.VerticalAlignment = Enum.VerticalAlignment.Bottom
-    list.SortOrder = Enum.SortOrder.LayoutOrder
-    list.Parent = holder
-
-    local function makeLabel(order)
-        local l = Instance.new("TextLabel")
-        l.BackgroundTransparency = 1
-        l.Size = UDim2.new(1, 0, 0, 18)
-        l.LayoutOrder = order
-        l.Font = Enum.Font.GothamBold
-        l.TextSize = 16
-        l.TextXAlignment = Enum.TextXAlignment.Center
-        l.TextColor3 = Color3.fromRGB(255, 255, 255)
-        l.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-        l.TextStrokeTransparency = 0.3
-        l.Text = ""
-        l.Visible = false
-        l.Parent = holder
-
-        local c = Instance.new("UITextSizeConstraint")
-        c.Parent = l
-        setConstraint(c, 16)
-        return l, c
-    end
-
-    local nameLbl, nameC = makeLabel(1)
-    local distLbl, distC = makeLabel(2)
-    return {
-        gui = gui, name = nameLbl, dist = distLbl,
-        nameC = nameC, distC = distC,
-        size = 16, lastDist = nil,
-    }
-end
-
-local function applyTagSize(entry, size)
-    if entry.size == size then return end
-    entry.size = size
-    entry.name.TextSize = size
-    entry.dist.TextSize = size
-    entry.name.Size = UDim2.new(1, 0, 0, size + 2)
-    entry.dist.Size = UDim2.new(1, 0, 0, size + 2)
-    setConstraint(entry.nameC, size)
-    setConstraint(entry.distC, size)
-    entry.gui.Size = UDim2.fromOffset(NAMETAG_WIDTH_PX, 2 * (size + 2))
-end
-
-local function updateNameTag(p, char, hrp, myPos)
-    if not (ESP_Name or ESP_Distance) then
-        local old = NameTagCache[char]
-        if old then
-            old.gui:Destroy()
-            NameTagCache[char] = nil
-        end
-        return
-    end
-
-    local entry = NameTagCache[char]
-    if not entry then
-        local head = char:FindFirstChild("Head")
-        entry = createNameTag(head or hrp, head and NAMETAG_HEIGHT_HEAD or NAMETAG_HEIGHT_ROOT)
-        NameTagCache[char] = entry
-    end
-
-    entry.name.Visible = ESP_Name
-    entry.dist.Visible = ESP_Distance
-
-    if ESP_Name and entry.name.Text ~= p.Name then
-        entry.name.Text = p.Name
-    end
-
-    local d = (hrp.Position - myPos).Magnitude
-    local alpha = math.clamp(d / math.max(ESP_TagRange, 1), 0, 1)
-    local size = math.clamp(math.floor(ESP_TagNear + (ESP_TagFar - ESP_TagNear) * alpha + 0.5), 1, 100)
-    applyTagSize(entry, size)
-
-    if ESP_Distance then
-        local shown = math.floor(d + 0.5)
-        if entry.lastDist ~= shown then
-            entry.lastDist = shown
-            entry.dist.Text = shown .. " studs"
-        end
-    end
-end
-
 local function ManageESP()
     local Camera = Workspace.CurrentCamera
     if not Camera then return end
 
-    -- ระยะวัดจากตัวเรา ถ้าตัวเรายังไม่มี (ตายอยู่) ใช้ตำแหน่งกล้องแทน
-    local myChar = LocalPlayer.Character
-    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-    local myPos  = myRoot and myRoot.Position or Camera.CFrame.Position
+    -- ปิดทุกอย่างอยู่ ก็ล้างของค้างแล้วออกเลย ไม่ต้องวนผู้เล่นทุกเฟรม
+    if not (ESP_Normal or ESP_Highlight or ESP_Health or ESP_Dot) then
+        ESPDot.Visible = false
+        if next(HighlightCache) or next(HealthBarCache) then clearESP() end
+        return
+    end
 
     if ESP_Dot then
         ESPDot.Visible = true
@@ -1141,8 +724,7 @@ local function ManageESP()
         params.FilterDescendantsInstances = filter
         params.FilterType = Enum.RaycastFilterType.Exclude
 
-        local okRay, result = internalRaycast(ray.Origin, ray.Direction * 1000, params)
-        if not okRay then result = nil end
+        local result = Workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
         if result and result.Instance then
             local model = result.Instance:FindFirstAncestorOfClass("Model")
             local hum = model and model:FindFirstChildOfClass("Humanoid")
@@ -1152,6 +734,9 @@ local function ManageESP()
         end
     end
 
+    -- เป้าของ Silent Aim ให้ไฮไลท์ชมพูทำงานแทน ESP จะได้ไม่ซ้อนกัน
+    local silentChar = SilentTarget and SilentTarget.Parent
+
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer then
             local char = p.Character
@@ -1160,7 +745,7 @@ local function ManageESP()
 
             if char and hum and hrp and hum.Health > 0 then
                 local isHovered = (char == hoveredCharacter)
-                if ESP_Normal or (isHovered and ESP_Highlight) then
+                if char ~= silentChar and (ESP_Normal or (isHovered and ESP_Highlight)) then
                     local hl = HighlightCache[char]
                     if not hl then
                         hl = Instance.new("Highlight")
@@ -1237,11 +822,9 @@ local function ManageESP()
                     HealthBarCache[char]:Destroy()
                     HealthBarCache[char] = nil
                 end
-                updateNameTag(p, char, hrp, myPos)
             else
                 if char and HighlightCache[char] then HighlightCache[char]:Destroy(); HighlightCache[char] = nil end
                 if char and HealthBarCache[char] then HealthBarCache[char]:Destroy(); HealthBarCache[char] = nil end
-                if char and NameTagCache[char] then NameTagCache[char].gui:Destroy(); NameTagCache[char] = nil end
             end
         end
     end
@@ -1252,38 +835,31 @@ local function ManageESP()
     for char, hb in pairs(HealthBarCache) do
         if not char.Parent then hb:Destroy(); HealthBarCache[char] = nil end
     end
-    for char, entry in pairs(NameTagCache) do
-        if not char.Parent then entry.gui:Destroy(); NameTagCache[char] = nil end
-    end
 end
 
 RunService:BindToRenderStep(ESP_RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
-    if not Alive or not ScreenGui or not ScreenGui.Parent then
+    if not ScreenGui or not ScreenGui.Parent then
         RunService:UnbindFromRenderStep(ESP_RENDER_NAME)
         return
     end
     ManageESP()
 end)
-table.insert(Cleanup.steps, ESP_RENDER_NAME)
 
 --// ==========================================
---// Unload (เรียกอัตโนมัติเมื่อรันสคริปต์ซ้ำ)
---// hook ที่ลงไปแล้วถอดไม่ได้ แต่พอ Target เป็น nil มันจะส่งผ่านค่าเดิมทั้งหมด
---// หน้าต่างเมนูของ LarbUI ไม่ถูกปิดจากตรงนี้ เพราะไม่รู้ว่าไลบรารีมีเมธอดปิดไหม
+--// Cleanup: เรียกอัตโนมัติเมื่อรันสคริปต์ซ้ำ
 --// ==========================================
-G.LarbHubUnload = function()
-    Alive = false
+env.LarbCleanup = function()
+    SilentAlive = false
     SilentConfig.Enabled = false
-    SilentState.Target = nil
+    SilentTarget = nil
+    AimNormalEnabled, AimSmoothEnabled = false, false
 
-    for _, c in ipairs(Cleanup.conns) do pcall(function() c:Disconnect() end) end
-    for _, name in ipairs(Cleanup.steps) do pcall(function() RunService:UnbindFromRenderStep(name) end) end
-    for _, d in ipairs(Cleanup.drawings) do pcall(function() d:Remove() end) end
+    pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
+    pcall(function() RunService:UnbindFromRenderStep(ESP_RENDER_NAME) end)
 
-    for _, hl in pairs(HighlightCache) do pcall(function() hl:Destroy() end) end
-    for _, hb in pairs(HealthBarCache) do pcall(function() hb:Destroy() end) end
-    pcall(function() ScreenGui:Destroy() end)
+    for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
+    table.clear(Connections)
+
+    clearESP()
+    pcall(function() ScreenGui:Destroy() end) -- ลบวง FOV และไฮไลท์ชมพูไปด้วย
 end
-
-task.delay(1, lockMenuText)
-task.delay(3, lockMenuText)
