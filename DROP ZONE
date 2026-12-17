@@ -1,4 +1,4 @@
--- Larb-HUB | ESP + Item Filter + Recoil (ไฟล์เต็ม)
+-- Larb-HUB | ESP + Item Filter + Recoil + Bullet drop disc (ไฟล์เต็ม)
 local UI = loadstring(game:HttpGet(
     "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
 ))()
@@ -11,6 +11,7 @@ local Window = UI:CreateWindow({
 local Players           = game:GetService("Players")
 local Workspace         = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService        = game:GetService("RunService")
 local CoreGui           = game:GetService("CoreGui")
 local LocalPlayer       = Players.LocalPlayer
 
@@ -24,6 +25,12 @@ local HIGHLIGHT_CAP     = 22   -- งบ Highlight รวมทุกอย่�
 local ITEM_BOX_CAP      = 80   -- กล่องไอเทมสูงสุดที่วาดพร้อมกัน (ตัวที่ใกล้สุดก่อน)
 local VEHICLE_BOX_CAP   = 30   -- กล่องรถสูงสุดที่วาดพร้อมกัน
 local MIN_BOX           = 0.9  -- ขนาดกล่องต่ำสุด (studs) ไอเทมเล็กจะได้เห็น
+local DROP_DISC_SCALE   = 1    -- คูณขนาดวงจุดกระสุนตก (ปรับตามชอบ)
+local DROP_LIFT         = 0    -- ยกวงขึ้นจากจุดที่ชน (studs) 0 = อยู่ที่จุดชนจริง
+local DROP_HEIGHT       = 0.5  -- ความหนาของจาน (studs)
+
+-- ปุ่ม "ปรับรีคอยทุกอย่าง 55%" จะข้ามสไลเดอร์กลุ่มนี้ (ลดแล้วแย่ลง ไม่ใช่ดีขึ้น)
+local SKIP_IN_PRESET = { Recovery = true, RecoverySpeed = true, BloomRecover = true }
 
 -- สไตล์ของไอเทม/รถ: "Box" | "Highlight" | "Highlight (in model)"
 local EspStyle = "Box"
@@ -114,7 +121,7 @@ local folder = Instance.new("Folder")
 folder.Name = "CCEsp"
 folder.Parent = (gethui and gethui()) or CoreGui
 
--- ของ 3D (Highlight / กล่อง) อยู่ในโฟลเดอร์ใน Workspace เพื่อให้เรนเดอร์ชัวร์
+-- ของ 3D (Highlight / กล่อง / วงจุดกระสุนตก) อยู่ในโฟลเดอร์ใน Workspace เพื่อให้เรนเดอร์ชัวร์
 -- ข้อเสีย: สคริปต์ของเกมมองเห็นโฟลเดอร์นี้ได้ ชื่อถูกตั้งแบบสุ่ม
 local worldFolder = Instance.new("Folder")
 worldFolder.Name = "CC_" .. tostring(math.random(100000, 999999))
@@ -736,6 +743,7 @@ end
 local WeaponConfig,   errConfig   = loadWeaponModule("WeaponConfig")
 local WeaponStats,    errStats    = loadWeaponModule("WeaponStats")
 local RecoilPatterns, errPatterns = loadWeaponModule("RecoilPatterns")
+local Ballistics,     errBallistic = loadWeaponModule("Ballistics")
 
 -- ตารางส่วนกลาง (มีผลทันทีกับทุกกระบอก)
 local globals = {}
@@ -768,6 +776,7 @@ end
 
 -- ค่าต่อกระบอก (stats ที่เกมคำนวณแล้วเก็บไว้ตามปืน+ออปชัน)
 local seen = setmetatable({}, { __mode = "k" })   -- [stats] = ค่าเดิม
+local lastAttach = {}                             -- [weaponId] = attachments ล่าสุดที่เกมส่งเข้า get
 
 local function scalePattern(pat, m)
     local out = {}
@@ -880,6 +889,7 @@ if type(WeaponStats) == "table" and type(WeaponStats.get) == "function" then
     origGet = WeaponStats.get
     statsHooked = pcall(function()
         WeaponStats.get = function(a, b)
+            if type(a) == "string" and b ~= nil then lastAttach[a] = b end
             local stats = origGet(a, b)
             if type(stats) == "table" then
                 local ok, err = pcall(register, stats)
@@ -899,6 +909,155 @@ local function restoreRecoil()
 end
 
 applyAll()
+
+----------------------------------------------------------------- bullet drop disc (วงจุดกระสุนตก)
+-- จำลองวิถีกระสุนด้วยโมดูล Ballistics ของเกม: ความเร็วต้น + แรงต้านอากาศ + แรงโน้มถ่วง
+-- เริ่มจากปากกระบอก ยิงไปทางจุดที่เล็ง ยกมุมตามระยะซีโร่ แล้ววางวงที่จุดที่วิถีไปชนของ
+-- วงนอนราบเสมอ (ไม่หมุนตามผิวที่ชน) วางที่จุดชนจริง (DROP_LIFT) หนา DROP_HEIGHT studs
+local DropState = { Enabled = false }
+local dropAnchor, dropDisc
+local dropStats = { id = nil, stats = nil, at = 0 }
+
+local dropParams = RaycastParams.new()
+dropParams.FilterType = Enum.RaycastFilterType.Exclude
+dropParams.IgnoreWater = true
+dropParams.RespectCanCollide = true
+
+local function ensureDrop()
+    if dropAnchor and dropAnchor.Parent and dropDisc and dropDisc.Parent then return end
+    if dropAnchor then dropAnchor:Destroy() end
+    if dropDisc then dropDisc:Destroy() end
+
+    dropAnchor = Instance.new("Part")
+    dropAnchor.Name = "DropAnchor"
+    dropAnchor.Anchored = true
+    dropAnchor.CanCollide = false
+    dropAnchor.CanQuery = false
+    dropAnchor.CanTouch = false
+    dropAnchor.Transparency = 1
+    dropAnchor.Size = Vector3.new(0.2, 0.2, 0.2)
+    dropAnchor.Parent = worldFolder
+
+    dropDisc = Instance.new("CylinderHandleAdornment")
+    dropDisc.Name = "DropDisc"
+    dropDisc.Adornee = dropAnchor
+    dropDisc.AlwaysOnTop = true
+    dropDisc.ZIndex = 1
+    dropDisc.Color3 = Color3.fromRGB(255, 40, 40)
+    dropDisc.Transparency = 0.35   -- โปร่งนิดหน่อย แต่ยังเห็นชัด
+    dropDisc.Height = DROP_HEIGHT  -- ความหนาของจาน
+    dropDisc.InnerRadius = 0
+    dropDisc.Angle = 360
+    dropDisc.Radius = 0.5
+    dropDisc.Visible = false
+    dropDisc.Parent = worldFolder
+end
+
+local function hideDrop()
+    if dropDisc then dropDisc.Visible = false end
+end
+
+-- ปืนที่ถืออยู่ = Character attribute "Equipped" (เกมใช้ค่านี้เอง)
+local function getEquippedStats()
+    if not (WeaponStats and Ballistics) then return nil end
+    local char = LocalPlayer.Character
+    local id = char and char:GetAttribute("Equipped")
+    if type(id) ~= "string" then return nil end
+
+    local now = os.clock()
+    if dropStats.id ~= id or now - dropStats.at > 1 then
+        local ok, stats = pcall(WeaponStats.get, id, lastAttach[id])
+        dropStats.id = id
+        dropStats.at = now
+        dropStats.stats = (ok and type(stats) == "table") and stats or nil
+    end
+    local s = dropStats.stats
+    if s and type(s.v0) == "number" and type(s.drag) == "number" then return s end
+    return nil
+end
+
+-- ปากกระบอกจากจุด MuzzleTip/Muzzle ของปืนในมือ (เหมือนที่เกมใช้ตอนยิง)
+local function getMuzzle(char)
+    local arm   = char:FindFirstChild("Right Arm")
+    local motor = arm and arm:FindFirstChild("RootPart")
+    local held  = motor and motor:IsA("Motor6D") and motor.Part1
+    if not held then return nil end
+    local att = held:FindFirstChild("MuzzleTip") or held:FindFirstChild("Muzzle")
+    if att and att:IsA("Attachment") then return att.WorldPosition end
+    return nil
+end
+
+local function updateDrop()
+    if not DropState.Enabled then
+        hideDrop()
+        return
+    end
+
+    local cam   = Workspace.CurrentCamera
+    local char  = LocalPlayer.Character
+    local stats = getEquippedStats()
+    if not (cam and char and stats) then
+        hideDrop()
+        return
+    end
+
+    dropParams.FilterDescendantsInstances = { char, worldFolder, cam }
+
+    -- จุดที่เล็งจากกลางจอ
+    local camPos, look = cam.CFrame.Position, cam.CFrame.LookVector
+    local aimHit   = Workspace:Raycast(camPos, look * 3000, dropParams)
+    local aimPoint = aimHit and aimHit.Position or (camPos + look * 3000)
+
+    local origin = getMuzzle(char) or camPos
+    local dir    = aimPoint - origin
+    dir = (dir.Magnitude > 0.5) and dir.Unit or look
+    if dir:Dot(look) < 0.2 then dir = look end
+
+    -- ยกมุมตามระยะซีโร่ (ค่าเริ่มต้นของปืน ถ้าเปลี่ยนระยะซีโร่ในเกม วงจะไม่ตามเพราะอ่านค่านั้นไม่ได้)
+    local okZ, zeroM = pcall(function()
+        return WeaponStats.zeroFor and WeaponStats.zeroFor(stats, nil) or 100
+    end)
+    local zeroAng = Ballistics.zeroAngle(stats.v0, stats.drag, (okZ and zeroM or 100) / 0.36)
+    if type(zeroAng) == "number" then
+        dir = Ballistics.elevate(dir, zeroAng)
+    end
+
+    -- เดินตามวิถีเป็นช่วงๆ แล้วยิง raycast แต่ละช่วงหาจุดที่ชน
+    local range = type(stats.range) == "number" and stats.range or 1000
+    local tMax  = Ballistics.timeFor(stats.v0, stats.drag, range) or 1.5
+    local steps = 48
+    local prev  = origin
+    local hit
+    for i = 1, steps do
+        local pt  = Ballistics.position(origin, dir, stats.v0, stats.drag, tMax * i / steps)
+        local res = Workspace:Raycast(prev, pt - prev, dropParams)
+        if res then
+            hit = res
+            break
+        end
+        prev = pt
+    end
+
+    if not hit then
+        hideDrop()
+        return
+    end
+
+    ensureDrop()
+    local dist = (hit.Position - origin).Magnitude
+
+    -- นอนราบเสมอ: หมุน 90 องศารอบแกน X ให้แกนของจาน (แกน Z) ชี้ขึ้นฟ้า ไม่ใช้ Normal ของผิวที่ชน
+    -- จุดศูนย์กลางจานอยู่ที่จุดชนจริง (บวก DROP_LIFT ถ้าตั้งไว้)
+    dropAnchor.CFrame = CFrame.new(hit.Position + Vector3.new(0, DROP_LIFT, 0))
+        * CFrame.Angles(math.pi / 2, 0, 0)
+    dropDisc.Height  = DROP_HEIGHT
+    dropDisc.Radius  = math.clamp(dist * 0.012, 0.3, 4) * DROP_DISC_SCALE
+    dropDisc.Visible = true
+end
+
+table.insert(conns, RunService.RenderStepped:Connect(function()
+    guarded(updateDrop)
+end))
 
 ----------------------------------------------------------------- UI: ESP tab
 local Tab = Window:Tab({ Title = "ESP" })
@@ -922,6 +1081,18 @@ end
 
 addToggles(Tab:Section({ Title = "Player ESP" }), State.Player, "EspPlayer")
 addToggles(Tab:Section({ Title = "NPC ESP" }),    State.NPC,    "EspNPC")
+
+local DropSection = Tab:Section({ Title = "จุดกระสุนตก" })
+DropSection:Toggle({
+    Title = "วงจุดกระสุนตก (สีแดง)", Default = false, Flag = "EspDropDisc",
+    Callback = function(v)
+        DropState.Enabled = v
+        if not v then hideDrop() end
+    end,
+})
+DropSection:Label({ Title = string.format(
+    "วงแสดงจุดที่กระสุนของปืนที่ถืออยู่จะไปชน คำนวณจากความเร็วต้น แรงต้านอากาศ และแรงโน้มถ่วงของเกม วงนอนราบเสมอ อยู่ที่จุดชนจริง หนา %.1f studs | Ballistics: %s | WeaponStats: %s",
+    DROP_HEIGHT, Ballistics and "OK" or "FAIL", WeaponStats and "OK" or "FAIL") })
 
 local StyleSection = Tab:Section({ Title = "Item / Vehicle style" })
 StyleSection:Dropdown({
@@ -1116,10 +1287,11 @@ local function pct(section, key, title, max)
 end
 
 local StatusSection = RecoilTab:Section({ Title = "สถานะ / ตัวควบคุม" })
+StatusSection:Label({ Title = "คำเตือน: อย่าปรับทุกอย่างเป็น 0 อย่าให้โดนแบน" })
 StatusSection:Label({ Title = string.format(
-    "WeaponConfig: %s | WeaponStats: %s | RecoilPatterns: %s | hook get: %s",
+    "WeaponConfig: %s | WeaponStats: %s | RecoilPatterns: %s | Ballistics: %s | hook get: %s",
     WeaponConfig and "OK" or "FAIL", WeaponStats and "OK" or "FAIL",
-    RecoilPatterns and "OK" or "FAIL", statsHooked and "OK" or "FAIL") })
+    RecoilPatterns and "OK" or "FAIL", Ballistics and "OK" or "FAIL", statsHooked and "OK" or "FAIL") })
 StatusSection:Label({ Title = "เลื่อนเป็น % ของค่าเดิมในเกม 100% = เดิม, 0% = ไม่มีเลย หมวดที่เขียนว่า (สลับปืน) ต้องสลับอาวุธ 1 ครั้งหลังรันสคริปต์" })
 StatusSection:Toggle({
     Title = "เปิดใช้การปรับแรงดีด", Default = true, Flag = "Rc_Enabled",
@@ -1132,6 +1304,15 @@ StatusSection:Button({
     Title = "ปิดแรงดีดทั้งหมด (0%)",
     Callback = function()
         for _, k in ipairs({ "V", "H", "Bias", "First", "Shake", "Roll" }) do setPct(k, 0) end
+        applyAll()
+    end,
+})
+StatusSection:Button({
+    Title = "ปรับรีคอยทุกอย่าง 55%",
+    Callback = function()
+        for key in pairs(sliders) do
+            if not SKIP_IN_PRESET[key] then setPct(key, 55) end
+        end
         applyAll()
     end,
 })
