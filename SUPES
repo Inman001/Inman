@@ -1,0 +1,576 @@
+--[[
+    Larb-HUB  |  Combat / ESP / Player
+    UI      : LarbUI (Window:Tab / Tab:Section / Section:Toggle|Slider|Dropdown|Button|Label)
+    Target  : the dumped game (client side only; no server code was in the dump)
+    Needs   : hookfunction (falls back to setreadonly), gethui or CoreGui access.
+              Triggerbot uses mouse1click if present, VirtualInputManager otherwise.
+]]
+
+local UI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
+))()
+local Window = UI:CreateWindow({
+    Title  = "Larb-HUB",
+    Icon   = "rbxassetid://116768445874053",
+    Author = "SUPES | my Ui",
+})
+
+---------------------------------------------------------------- services / state
+local Players    = game:GetService("Players")
+local RS         = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+local VIM        = game:GetService("VirtualInputManager")
+local LP         = Players.LocalPlayer
+
+-- defaults here must match the Default values given to the UI elements below
+local S = {
+    aimbot = false, aimKey = "Right Mouse", smooth = 25,
+    silent = false,
+    targets = { Players = true, NPC = true }, aimPart = "Head",
+    fov = 180, showFov = true, maxDist = 600, wallCheck = true, ignoreDowned = true,
+    trigger = false, trigDelay = 60,
+    hitbox = false, hitboxSize = 4,
+    espOn = false, espPlayers = true, espNPC = false, espPolice = false,
+    espChams = true, espInfo = true,
+    espLoot = false, espCash = false, espWeapons = false, espAirdrop = false,
+    espDist = 1000,
+    infStamina = false, recoil = 100, spread = 100, noclip = false,
+}
+
+local running = true
+local conns = {}
+local function track(c) conns[#conns + 1] = c return c end
+local function guiParent() return (gethui and gethui()) or game:GetService("CoreGui") end
+
+---------------------------------------------------------------- module access + hooks
+local Comp = RS:WaitForChild("Shared"):WaitForChild("Components")
+
+local function safeRequire(path)
+    local inst = Comp
+    for _, n in ipairs(path) do
+        inst = inst and inst:FindFirstChild(n)
+    end
+    if not inst then return nil end
+    local ok, mod = pcall(require, inst)
+    return ok and mod or nil
+end
+
+-- wrapper(original, ...) -> results.  Returns true if the hook was installed.
+local function hook(tbl, name, wrapper)
+    if type(tbl) ~= "table" then return false end
+    local orig = tbl[name]
+    if type(orig) ~= "function" then return false end
+    if hookfunction then
+        local old
+        local ok = pcall(function()
+            old = hookfunction(orig, function(...) return wrapper(old, ...) end)
+        end)
+        if ok and old then return true end
+    end
+    return (pcall(function()
+        if setreadonly then setreadonly(tbl, false) end
+        tbl[name] = function(...) return wrapper(orig, ...) end
+    end))
+end
+
+local Stamina    = safeRequire({ "Gameplay", "Character", "Stamina" })
+local ViewKick   = safeRequire({ "Gameplay", "Weapons", "ViewKick" })
+local Wounds     = safeRequire({ "Gameplay", "Character", "Wounds" })
+local AimProvider = safeRequire({ "Gameplay", "Aim", "AimProvider" })
+
+local Target = nil -- { model, part } of the current aim target, refreshed every frame
+
+local H = {}
+
+-- infinite stamina: the bar is simulated client-side by Stamina.Step
+H.stamina = hook(Stamina, "Step", function(old, state, inp, dt)
+    if S.infStamina then
+        local mx = (type(inp) == "table" and inp.Max) or (Stamina.Tuning and Stamina.Tuning.Max) or 100
+        return { Value = mx, Winded = false, Idle = 0 }
+    end
+    return old(state, inp, dt)
+end)
+hook(Stamina, "CanJump", function(old, st)
+    if S.infStamina then return true end
+    return old(st)
+end)
+
+-- recoil: scale the kick multiplier handed to ViewKick.Shot
+H.recoil = hook(ViewKick, "Shot", function(old, state, recoil, kick, rng)
+    if type(kick) == "number" then kick = kick * (S.recoil / 100) end
+    return old(state, recoil, kick, rng)
+end)
+
+-- spread: Guns multiplies its cone by Wounds.SpreadScale(character)
+H.spread = hook(Wounds, "SpreadScale", function(old, char)
+    return old(char) * (S.spread / 100)
+end)
+
+-- silent aim: every shot/aim point goes through AimProvider.GetAimRay
+H.silent = hook(AimProvider, "GetAimRay", function(old, opts)
+    local r = old(opts)
+    if S.silent and Target and r and r.Origin then
+        local p = Target.part
+        if p and p.Parent then
+            local d = p.Position - r.Origin
+            if d.Magnitude > 0.1 then r.Direction = d.Unit end
+        end
+    end
+    return r
+end)
+
+---------------------------------------------------------------- entity helpers
+local function classify(m)
+    local n = m.Name
+    if n:find("Keeper") then return nil end
+    if not m:FindFirstChildOfClass("Humanoid") then return nil end
+    local plr = Players:FindFirstChild(n)
+    if m:GetAttribute("Police") or n:find("Police") or (plr and plr:GetAttribute("Police")) then
+        return "Police"
+    end
+    if plr then return "Players" end
+    return "NPC"
+end
+
+local function alive(m, skipDowned)
+    local h = m:FindFirstChildOfClass("Humanoid")
+    if not h or h.Health <= 0 then return false end
+    if m:GetAttribute("Dead") then return false end
+    if skipDowned and m:GetAttribute("Downed") then return false end
+    return true
+end
+
+local function bodyPart(i)
+    if i:IsA("BasePart") then return i end
+    return i:FindFirstChild("Head") or i:FindFirstChild("HumanoidRootPart")
+        or (i:IsA("Model") and i.PrimaryPart) or i:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function rootEntity(inst, ents)
+    while inst and inst.Parent ~= ents do inst = inst.Parent end
+    return inst
+end
+
+---------------------------------------------------------------- combat core
+-- rays only collide with what actually blocks bullets (same set the game's AimProvider uses)
+local visParams = RaycastParams.new()
+visParams.FilterType = Enum.RaycastFilterType.Include
+visParams.IgnoreWater = true
+local trigParams = RaycastParams.new()
+trigParams.FilterType = Enum.RaycastFilterType.Include
+trigParams.IgnoreWater = true
+local blockList = {}
+
+local function refreshBlockers()
+    local list = {}
+    local map = workspace:FindFirstChild("Map")
+    local tang = map and map:FindFirstChild("Tangible")
+    if tang then list[#list + 1] = tang end
+    for _, n in ipairs({ "GeneralTouchable", "DomainBarriers", "Vehicles" }) do
+        local f = workspace:FindFirstChild(n)
+        if f then list[#list + 1] = f end
+    end
+    blockList = list
+    visParams.FilterDescendantsInstances = list
+end
+refreshBlockers()
+
+local function aimCenter()
+    local cam = workspace.CurrentCamera
+    if (UIS.TouchEnabled and not UIS.KeyboardEnabled)
+        or UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        return cam.ViewportSize / 2
+    end
+    return UIS:GetMouseLocation()
+end
+
+local function aimActive()
+    if S.aimKey == "Always" then return true end
+    if S.aimKey == "Left Mouse" then return UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) end
+    return UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+end
+
+local function getTarget(cam, center)
+    local ents = workspace:FindFirstChild("Entities")
+    if not ents then return nil end
+    local camPos = cam.CFrame.Position
+    local best, bestD
+    for _, m in ipairs(ents:GetChildren()) do
+        if m:IsA("Model") and m ~= LP.Character then
+            local k = classify(m)
+            if k and S.targets[k] and alive(m, S.ignoreDowned) then
+                local part = m:FindFirstChild(S.aimPart) or m:FindFirstChild("HumanoidRootPart")
+                if part then
+                    local sp, on = cam:WorldToViewportPoint(part.Position)
+                    if on then
+                        local d2 = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        local dist = (part.Position - camPos).Magnitude
+                        if d2 <= S.fov and dist <= S.maxDist and (not bestD or d2 < bestD) then
+                            if not S.wallCheck
+                                or workspace:Raycast(camPos, part.Position - camPos, visParams) == nil then
+                                best, bestD = { model = m, part = part }, d2
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- FOV ring (plain Frame, so it works without the Drawing library)
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "LarbFov"
+fovGui.IgnoreGuiInset = true
+fovGui.ResetOnSpawn = false
+fovGui.Parent = guiParent()
+local ring = Instance.new("Frame")
+ring.AnchorPoint = Vector2.new(0.5, 0.5)
+ring.BackgroundTransparency = 1
+ring.Visible = false
+ring.Parent = fovGui
+local ringCorner = Instance.new("UICorner")
+ringCorner.CornerRadius = UDim.new(1, 0)
+ringCorner.Parent = ring
+local ringStroke = Instance.new("UIStroke")
+ringStroke.Thickness = 1.5
+ringStroke.Color = Color3.fromRGB(235, 235, 235)
+ringStroke.Transparency = 0.35
+ringStroke.Parent = ring
+
+local function click(c)
+    if mouse1click then
+        mouse1click()
+    else
+        VIM:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 0)
+        VIM:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 0)
+    end
+end
+
+local lastTrig = 0
+local function triggerStep(cam, c)
+    local now = os.clock()
+    if now - lastTrig < 0.12 then return end
+    local ents = workspace:FindFirstChild("Entities")
+    if not ents then return end
+    local list = table.clone(blockList)
+    list[#list + 1] = ents
+    trigParams.FilterDescendantsInstances = list
+    local ray = cam:ViewportPointToRay(c.X, c.Y)
+    local res = workspace:Raycast(ray.Origin, ray.Direction * S.maxDist, trigParams)
+    if not res then return end
+    local m = rootEntity(res.Instance, ents)
+    if not m or m == LP.Character then return end
+    local k = classify(m)
+    if k and S.targets[k] and alive(m, S.ignoreDowned) then
+        lastTrig = now
+        task.delay(S.trigDelay / 1000, function()
+            if running and S.trigger then click(c) end
+        end)
+    end
+end
+
+local function step(dt)
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local c = aimCenter()
+    local need = S.aimbot or S.silent
+    ring.Visible = S.showFov and need
+    if ring.Visible then
+        ring.Position = UDim2.fromOffset(c.X, c.Y)
+        ring.Size = UDim2.fromOffset(S.fov * 2, S.fov * 2)
+    end
+    Target = need and getTarget(cam, c) or nil
+    if S.aimbot and Target and aimActive() then
+        local goal = CFrame.lookAt(cam.CFrame.Position, Target.part.Position)
+        local a = 1 - (1 - math.clamp(S.smooth / 100, 0.02, 1)) ^ (dt * 60)
+        cam.CFrame = cam.CFrame:Lerp(goal, math.clamp(a, 0, 1))
+    end
+    if S.trigger then triggerStep(cam, c) end
+end
+RunService:BindToRenderStep("LarbHubStep", Enum.RenderPriority.Camera.Value + 1, step)
+
+-- hitbox expander (client-side size change on the head of valid targets)
+local orig = {}
+local function restoreHitbox(p)
+    local o = orig[p]
+    if o then
+        if p.Parent then
+            p.Size, p.Transparency, p.CanCollide = o.Size, o.Transparency, o.CanCollide
+        end
+        orig[p] = nil
+    end
+end
+local function applyHitbox()
+    if not S.hitbox then
+        for p in pairs(orig) do restoreHitbox(p) end
+        return
+    end
+    local ents = workspace:FindFirstChild("Entities")
+    if not ents then return end
+    for _, m in ipairs(ents:GetChildren()) do
+        if m:IsA("Model") and m ~= LP.Character then
+            local head = m:FindFirstChild("Head")
+            if head and head:IsA("BasePart") then
+                local k = classify(m)
+                if k and S.targets[k] and alive(m, false) then
+                    if not orig[head] then
+                        orig[head] = { Size = head.Size, Transparency = head.Transparency, CanCollide = head.CanCollide }
+                    end
+                    local s = S.hitboxSize
+                    head.Size = Vector3.new(s, s, s)
+                    head.Transparency = 0.7
+                    head.CanCollide = false
+                else
+                    restoreHitbox(head)
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------- ESP
+local espFolder = Instance.new("Folder")
+espFolder.Name = "LarbEsp"
+espFolder.Parent = guiParent()
+local esp, gen = {}, 0
+
+local KIND_COLOR = {
+    Players = Color3.fromRGB(255, 70, 70),
+    NPC     = Color3.fromRGB(255, 165, 40),
+    Police  = Color3.fromRGB(80, 140, 255),
+}
+
+local function dropEsp(inst)
+    local o = esp[inst]
+    if o then
+        o.gui:Destroy()
+        if o.hl then o.hl:Destroy() end
+        esp[inst] = nil
+    end
+end
+
+local function draw(inst, adornee, text, color, chams)
+    local o = esp[inst]
+    if o and o.adornee ~= adornee then dropEsp(inst) o = nil end
+    if not o then
+        local gui = Instance.new("BillboardGui")
+        gui.Adornee = adornee
+        gui.AlwaysOnTop = true
+        gui.Size = UDim2.fromOffset(190, 30)
+        gui.StudsOffset = Vector3.new(0, 1.8, 0)
+        gui.LightInfluence = 0
+        local lbl = Instance.new("TextLabel")
+        lbl.BackgroundTransparency = 1
+        lbl.Size = UDim2.fromScale(1, 1)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 12
+        lbl.TextStrokeTransparency = 0.35
+        lbl.Parent = gui
+        gui.Parent = espFolder
+        o = { gui = gui, lbl = lbl, adornee = adornee }
+        esp[inst] = o
+    end
+    o.gen = gen
+    o.lbl.Text = text
+    o.lbl.TextColor3 = color
+    if chams then
+        if not o.hl then
+            local hl = Instance.new("Highlight")
+            hl.FillTransparency = 0.75
+            hl.OutlineTransparency = 0.1
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Adornee = inst
+            hl.Parent = espFolder
+            o.hl = hl
+        end
+        o.hl.FillColor, o.hl.OutlineColor = color, color
+    elseif o.hl then
+        o.hl:Destroy()
+        o.hl = nil
+    end
+end
+
+local ITEMS = {
+    { "Loot",    "espLoot",    Color3.fromRGB(80, 255, 120) },
+    { "Cash",    "espCash",    Color3.fromRGB(255, 220, 60) },
+    { "Weapons", "espWeapons", Color3.fromRGB(190, 120, 255) },
+}
+
+local function drawItem(o, color, camPos)
+    local part = bodyPart(o)
+    if not part then return end
+    local dist = (part.Position - camPos).Magnitude
+    if dist > S.espDist then return end
+    local text = S.espInfo and ("%s %dm"):format(o.Name, math.floor(dist)) or ""
+    draw(o, part, text, color, false)
+end
+
+local function refreshEsp()
+    gen = gen + 1
+    local cam = workspace.CurrentCamera
+    if S.espOn and cam then
+        local camPos = cam.CFrame.Position
+        local ents = workspace:FindFirstChild("Entities")
+        if ents then
+            for _, m in ipairs(ents:GetChildren()) do
+                if m:IsA("Model") and m ~= LP.Character then
+                    local k = classify(m)
+                    local on = k and ((k == "Players" and S.espPlayers)
+                        or (k == "NPC" and S.espNPC) or (k == "Police" and S.espPolice))
+                    if on and alive(m, false) then
+                        local part = bodyPart(m)
+                        if part then
+                            local dist = (part.Position - camPos).Magnitude
+                            if dist <= S.espDist then
+                                local hum = m:FindFirstChildOfClass("Humanoid")
+                                local text = S.espInfo and ("%s [%d] %dm"):format(
+                                    m.Name, hum and math.floor(hum.Health) or 0, math.floor(dist)) or ""
+                                draw(m, part, text, KIND_COLOR[k], S.espChams)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        local misc = workspace:FindFirstChild("Misc")
+        for _, it in ipairs(ITEMS) do
+            local f = misc and misc:FindFirstChild(it[1])
+            if f and S[it[2]] then
+                for _, o in ipairs(f:GetChildren()) do drawItem(o, it[3], camPos) end
+            end
+        end
+        local drops = workspace:FindFirstChild("Airdrops")
+        if drops and S.espAirdrop then
+            for _, o in ipairs(drops:GetChildren()) do drawItem(o, Color3.fromRGB(70, 230, 255), camPos) end
+        end
+    end
+    for inst, o in pairs(esp) do
+        if o.gen ~= gen or not inst.Parent then dropEsp(inst) end
+    end
+end
+
+-- housekeeping loop: ESP, hitbox, blocker list
+task.spawn(function()
+    local n = 0
+    while running do
+        task.wait(0.2)
+        n = n + 1
+        local ok, err = pcall(function()
+            if n % 10 == 0 then refreshBlockers() end
+            refreshEsp()
+            if n % 3 == 0 then applyHitbox() end
+        end)
+        if not ok then warn("[Larb] " .. tostring(err)) end
+    end
+end)
+
+-- noclip
+track(RunService.Stepped:Connect(function()
+    if S.noclip and LP.Character then
+        for _, p in ipairs(LP.Character:GetDescendants()) do
+            if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+        end
+    end
+end))
+
+---------------------------------------------------------------- unload
+local function unload()
+    running = false
+    for _, k in ipairs({ "aimbot", "silent", "trigger", "hitbox", "espOn", "infStamina", "noclip" }) do
+        S[k] = false
+    end
+    S.recoil, S.spread = 100, 100
+    pcall(function() RunService:UnbindFromRenderStep("LarbHubStep") end)
+    for _, c in ipairs(conns) do c:Disconnect() end
+    pcall(applyHitbox)
+    pcall(refreshEsp)
+    fovGui:Destroy()
+    espFolder:Destroy()
+    Window:Destroy()
+end
+
+---------------------------------------------------------------- UI
+-- 1) COMBAT
+local Combat = Window:Tab({ Title = "Combat" })
+
+local sAim = Combat:Section({ Title = "Aimbot" })
+sAim:Toggle({ Title = "Aimbot", Default = false, Callback = function(v) S.aimbot = v end })
+sAim:Dropdown({ Title = "Activation", Values = { "Right Mouse", "Left Mouse", "Always" },
+    Default = "Right Mouse", Callback = function(v) if v then S.aimKey = v end end })
+sAim:Slider({ Title = "Smoothness", Min = 1, Max = 100, Step = 1, Default = 25, Suffix = "%",
+    Callback = function(v) S.smooth = v end })
+
+local sSil = Combat:Section({ Title = "Silent Aim" })
+sSil:Toggle({ Title = "Silent Aim", Default = false, Callback = function(v) S.silent = v end })
+
+local sTgt = Combat:Section({ Title = "Targeting" })
+sTgt:Dropdown({ Title = "Targets", Values = { "Players", "NPC", "Police" }, Multi = true,
+    Default = { "Players", "NPC" },
+    Callback = function(list)
+        S.targets = {}
+        for _, k in ipairs(list) do S.targets[k] = true end
+    end })
+sTgt:Dropdown({ Title = "Aim Part", Values = { "Head", "UpperTorso", "HumanoidRootPart" },
+    Default = "Head", Callback = function(v) if v then S.aimPart = v end end })
+sTgt:Slider({ Title = "FOV", Min = 30, Max = 600, Step = 10, Default = 180, Suffix = "px",
+    Callback = function(v) S.fov = v end })
+sTgt:Toggle({ Title = "Show FOV", Default = true, Callback = function(v) S.showFov = v end })
+sTgt:Slider({ Title = "Max Distance", Min = 50, Max = 1500, Step = 10, Default = 600, Suffix = "st",
+    Callback = function(v) S.maxDist = v end })
+sTgt:Toggle({ Title = "Wall Check", Default = true, Callback = function(v) S.wallCheck = v end })
+sTgt:Toggle({ Title = "Ignore Downed", Default = true, Callback = function(v) S.ignoreDowned = v end })
+
+local sTrig = Combat:Section({ Title = "Triggerbot" })
+sTrig:Toggle({ Title = "Triggerbot", Default = false, Callback = function(v) S.trigger = v end })
+sTrig:Slider({ Title = "Delay", Min = 0, Max = 300, Step = 10, Default = 60, Suffix = "ms",
+    Callback = function(v) S.trigDelay = v end })
+
+local sHit = Combat:Section({ Title = "Hitbox" })
+sHit:Toggle({ Title = "Head Hitbox", Default = false, Callback = function(v) S.hitbox = v end })
+sHit:Slider({ Title = "Head Size", Min = 2, Max = 12, Step = 0.5, Default = 4,
+    Callback = function(v) S.hitboxSize = v end })
+
+-- 2) ESP
+local Esp = Window:Tab({ Title = "ESP" })
+
+local sEsp = Esp:Section({ Title = "General" })
+sEsp:Toggle({ Title = "Enable ESP", Default = false, Callback = function(v) S.espOn = v end })
+sEsp:Toggle({ Title = "Chams", Default = true, Callback = function(v) S.espChams = v end })
+sEsp:Toggle({ Title = "Name / HP / Distance", Default = true, Callback = function(v) S.espInfo = v end })
+sEsp:Slider({ Title = "Distance", Min = 100, Max = 3000, Step = 50, Default = 1000, Suffix = "st",
+    Callback = function(v) S.espDist = v end })
+
+local sChar = Esp:Section({ Title = "Characters" })
+sChar:Toggle({ Title = "Players", Default = true, Callback = function(v) S.espPlayers = v end })
+sChar:Toggle({ Title = "NPC", Default = false, Callback = function(v) S.espNPC = v end })
+sChar:Toggle({ Title = "Police", Default = false, Callback = function(v) S.espPolice = v end })
+
+local sWorld = Esp:Section({ Title = "World" })
+sWorld:Toggle({ Title = "Loot", Default = false, Callback = function(v) S.espLoot = v end })
+sWorld:Toggle({ Title = "Cash", Default = false, Callback = function(v) S.espCash = v end })
+sWorld:Toggle({ Title = "Weapons", Default = false, Callback = function(v) S.espWeapons = v end })
+sWorld:Toggle({ Title = "Airdrops", Default = false, Callback = function(v) S.espAirdrop = v end })
+
+-- 3) PLAYER
+local Player = Window:Tab({ Title = "Player" })
+
+local sSta = Player:Section({ Title = "Stamina" })
+sSta:Toggle({ Title = "Infinite Stamina", Default = false, Callback = function(v) S.infStamina = v end })
+
+local sWep = Player:Section({ Title = "Weapon" })
+sWep:Slider({ Title = "Recoil", Min = 0, Max = 200, Step = 5, Default = 100, Suffix = "%",
+    Callback = function(v) S.recoil = v end })
+sWep:Slider({ Title = "Spread", Min = 0, Max = 200, Step = 5, Default = 100, Suffix = "%",
+    Callback = function(v) S.spread = v end })
+
+local sMove = Player:Section({ Title = "Movement" })
+sMove:Toggle({ Title = "Noclip", Default = false, Callback = function(v) S.noclip = v end })
+
+local sScr = Player:Section({ Title = "Script" })
+sScr:Label({ Title = ("Hooks  stamina:%s  recoil:%s  spread:%s  silent:%s"):format(
+    H.stamina and "ok" or "fail", H.recoil and "ok" or "fail",
+    H.spread and "ok" or "fail", H.silent and "ok" or "fail") })
+sScr:Button({ Title = "Unload", Callback = unload })
