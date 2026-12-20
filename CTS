@@ -1,0 +1,1004 @@
+-- Larb-HUB v2 | ESP + Combat + Vision | tank game
+local UI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
+))()
+local Window = UI:CreateWindow({
+    Title  = "Larb-HUB",
+    Icon   = "rbxassetid://116768445874053",
+    Author = "CTS| my Ui",
+})
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local genv = (getgenv and getgenv()) or _G
+
+if genv.__LARB_ESP then pcall(genv.__LARB_ESP.Destroy) end -- re-execute = clean reload
+
+-- the GAME's `shared` table (an executor's own `shared` is usually a different table)
+local GS = shared
+do
+    local ok, s = pcall(function() return getrenv().shared end)
+    if ok and type(s) == "table" then GS = s end
+end
+
+local STUD_MM = 280.112 -- from PenArmour: 1 stud = 280.112 mm
+local SPEED_K = 3.57    -- from getPosatTime: shell speed is multiplied by 3.57
+
+local Config = {
+    -- ESP
+    Enemy = false, Weak = false, Aim = false, Debug = false, Names = false, Dist = false,
+    Weakpoint = { Ammo = true, Fuel = true, Engine = true, Crew = true, Gun = true, Radiator = true },
+    Tolerance = 15,                    -- +-% band that turns green into yellow
+    ManualPen = 200, ManualRico = 70,  -- fallback when Penetration/RicochetAngle cannot be read from the game
+    -- Combat: Silent Aim (AP) and Silent Aim HE each have their own FOV / line settings
+    Silent = false,   ShowFovAP = false, ShowLineAP = false, FovAP = 150,
+    SilentHE = false, ShowFovHE = false, ShowLineHE = false, FovHE = 150,
+    -- Vision
+    NoFog = false, NoGreen = false,
+}
+
+local function guiParent()
+    local ok, h = pcall(function() return gethui and gethui() end)
+    return (ok and h) or game:GetService("CoreGui")
+end
+local Root = Instance.new("Folder")
+Root.Name = "LarbESP"
+Root.Parent = guiParent()
+
+local conns = {}
+local tracked = {}
+
+-- ===== classification (names taken from the Workspace/MultModule dump) =====
+local WEAK = {
+    { key = "Ammo",     color = Color3.fromRGB(255, 140, 0),   test = function(n) return n:find("Ammunition") ~= nil end },
+    { key = "Fuel",     color = Color3.fromRGB(170, 80, 255),  test = function(n) return n == "Fuel Tank" end },
+    { key = "Engine",   color = Color3.fromRGB(0, 200, 255),   test = function(n) return n == "Engine" or n == "Transmission" end },
+    { key = "Crew",     color = Color3.fromRGB(255, 105, 180), test = function(n) return n:match("^Driver%d*$") ~= nil or n == "Gunner" or n == "Commander" or n == "Loader" end },
+    { key = "Gun",      color = Color3.fromRGB(255, 255, 255), test = function(n) return n == "Breech" or n == "Cannon" or n == "Secondary" end },
+    { key = "Radiator", color = Color3.fromRGB(80, 140, 255),  test = function(n) return n:match("^Radiator%d*$") ~= nil end },
+}
+local function isAmmoName(n) return WEAK[1].test(n) end
+local ARMOR_EXACT = {
+    ["Glass"] = 1, ["Bulletproof Glass"] = 1, ["Turret Ring"] = 1, ["Horizontal Drive"] = 1,
+    ["Vertical Drive"] = 1, ["Composite Screen"] = 1, ["ERA"] = 1, ["NERA"] = 1,
+    ["Rubber-fabric Screen"] = 1, ["Cooling System"] = 1, ["Wood"] = 1, ["hitbox"] = 1,
+}
+local ARMOR_FIND = { "RHA", "CHA", "HHRA", "Structural Steel", "Aluminium", "Track", "Wheel", "MAW" }
+
+local function isStop(part) -- first interior part the shell would reach
+    local n = part.Name
+    if part:GetAttribute("Gun") or n == "Battery" or n == "Radio" then return true end
+    for _, w in ipairs(WEAK) do if w.test(n) then return true end end
+    return false
+end
+local function isLayer(part)
+    if isStop(part) or ARMOR_EXACT[part.Name] then return true end
+    for _, s in ipairs(ARMOR_FIND) do if part.Name:find(s, 1, true) then return true end end
+    return false
+end
+local function isHullArmor(part) -- plates a HE shell has to get through (no tracks/wheels)
+    if isStop(part) or not isLayer(part) then return false end
+    local n = part.Name
+    return not (n:find("Track", 1, true) or n:find("Wheel", 1, true) or n:find("MAW", 1, true))
+end
+-- game shell names: AP, APHE, APDS, APFSDS, HEAT, ATGM, HE, HESH  -> only plain "HE" counts here
+local function isHEName(name) return tostring(name) == "HE" end
+
+-- ===== penetration model =====
+local MultModule
+pcall(function() MultModule = require(ReplicatedStorage:WaitForChild("MultModule", 3)) end)
+local CHEM = { HEAT = true, HE = true, HESH = true, ATGM = true }
+
+local function multOf(part, chem)
+    if MultModule then
+        local f = chem and MultModule.MultThingChem or MultModule.MultThing
+        local ok, v = pcall(f, part)
+        if ok and type(v) == "number" and v > 0 then return v end
+    end
+    return 1
+end
+
+local function currentShell()
+    local ok, pen, rico, name = pcall(function()
+        return tonumber(GS.Penetration), tonumber(GS.RicochetAngle), GS.SelectedShell
+    end)
+    if ok and pen and rico then return { pen = pen, rico = rico, name = tostring(name or "AP") } end
+    return { pen = Config.ManualPen, rico = Config.ManualRico, name = "AP" }
+end
+
+-- walks the shot line through the enemy hull; stops at the first interior module (res.stop)
+-- res.spent = armour the line has to chew through, in mm RHA-equivalent
+-- returns result table, or nil + list of part names it touched (for debug)
+local function tracePen(origin, dir, vehicle, shell)
+    local pen = math.max(shell.pen, 1)
+    local chem = CHEM[shell.name] == true
+    local limit = shell.rico
+    if shell.name == "HEAT" or shell.name == "ATGM" then limit = math.max(limit, 85) end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Include
+    params.FilterDescendantsInstances = { vehicle }
+
+    local cur, left, spent, near, first = origin, 8000, 0, false, nil
+    local seen = {}
+    for _ = 1, 40 do
+        local r = workspace:Raycast(cur, dir * left, params)
+        if not r then break end
+        local part, entry = r.Instance, r.Position
+        if #seen < 10 then seen[#seen + 1] = part.Name end
+        left -= (entry - cur).Magnitude
+        local nextCur = entry + dir * 0.003
+        if isLayer(part) then
+            local angle = math.deg(math.acos(math.clamp(-r.Normal:Dot(dir), -1, 1)))
+            if not first then
+                first = { part = part, pos = entry }
+            end
+            if angle > limit then first.state = "red"; return first end -- ricochet
+            if angle > limit - 5 then near = true end
+            if isStop(part) then first.stop = part; break end
+            local only = RaycastParams.new()
+            only.FilterType = Enum.RaycastFilterType.Include
+            only.FilterDescendantsInstances = { part }
+            local len = part.Size.Magnitude
+            local ex = workspace:Raycast(entry + dir * len, -dir * len, only)
+            local thick = ex and (ex.Position - entry).Magnitude or 0
+            spent += thick * STUD_MM / multOf(part, chem)
+            nextCur = (ex and ex.Position or entry) + dir * 0.003
+            if spent > pen * 1.5 then break end
+        end
+        cur = nextCur
+    end
+    if not first then return nil, seen end
+    first.spent = spent
+    local tol = Config.Tolerance / 100
+    if spent > pen * (1 + tol) then first.state = "red"
+    elseif spent <= pen * (1 - tol) and not near then first.state = "green"
+    else first.state = "yellow" end
+    return first
+end
+
+-- ===== enemy tracking (teammates and our own vehicle are never tracked) =====
+local function ownerOf(v)
+    local n = v.Name:match("^Chassis(.+)$")
+    return n and Players:FindFirstChild(n) or nil, n
+end
+local function wantTrack(v)
+    if not v:IsA("Model") or v.Name:sub(1, 7) ~= "Chassis" then return false end
+    if v:GetAttribute("Dead") or v:GetAttribute("IsDead") or v:GetAttribute("CrewRig") then return false end
+    local owner, n = ownerOf(v)
+    if n == LocalPlayer.Name or LocalPlayer:GetAttribute("CrewChassis") == v.Name then return false end
+    if not owner then return true end -- unknown owner (AI/event vehicle) counts as enemy
+    if LocalPlayer.Team and owner.Team then return owner.Team ~= LocalPlayer.Team end
+    return true
+end
+
+local function clearWeak(e)
+    if e.mods then for _, a in ipairs(e.mods) do a:Destroy() end end
+    e.mods = nil
+end
+local function buildWeak(e)
+    clearWeak(e)
+    e.mods = {}
+    for _, d in ipairs(e.vehicle:GetDescendants()) do
+        if d:IsA("BasePart") and not d:FindFirstAncestor("LoD") then
+            for _, w in ipairs(WEAK) do
+                if Config.Weakpoint[w.key] and w.test(d.Name) then
+                    local a = Instance.new("BoxHandleAdornment")
+                    a.Adornee, a.Size, a.Color3 = d, d.Size, w.color
+                    a.Transparency, a.AlwaysOnTop, a.ZIndex = 0.45, true, 2
+                    a.Parent = Root
+                    e.mods[#e.mods + 1] = a
+                    break
+                end
+            end
+        end
+    end
+end
+
+-- sample points inside an armour plate: centre + 4 points along its two largest axes
+local function sampleOffsets(size)
+    local ax = { { "X", size.X }, { "Y", size.Y }, { "Z", size.Z } }
+    table.sort(ax, function(a, b) return a[2] > b[2] end)
+    local function vec(name, v)
+        return Vector3.new(name == "X" and v or 0, name == "Y" and v or 0, name == "Z" and v or 0)
+    end
+    local out = { Vector3.new(0, 0, 0) }
+    for _, s in ipairs({ -0.3, 0.3 }) do
+        out[#out + 1] = vec(ax[1][1], ax[1][2] * s)
+        out[#out + 1] = vec(ax[2][1], ax[2][2] * s)
+    end
+    return out
+end
+
+-- aim candidates per enemy: module parts (e.cands, ammo flagged, + hull centre as last resort)
+-- and hull armour plates (e.armor, for the HE mode)
+local function buildCands(e)
+    local mods, armor = {}, {}
+    for _, d in ipairs(e.vehicle:GetDescendants()) do
+        if d:IsA("BasePart") and not d:FindFirstAncestor("LoD") then
+            local isMod = false
+            for _, w in ipairs(WEAK) do
+                if w.test(d.Name) then mods[#mods + 1] = { part = d, ammo = (w.key == "Ammo") }; isMod = true; break end
+            end
+            if not isMod and isHullArmor(d) then
+                armor[#armor + 1] = { part = d, offs = sampleOffsets(d.Size) }
+            end
+        end
+    end
+    local hn = e.vehicle:FindFirstChild("HullNode")
+    if hn then mods[#mods + 1] = { part = hn, ammo = false, hull = true } end
+    e.cands, e.armor = mods, armor
+end
+
+local function makeLabel(e)
+    local hn = e.vehicle:FindFirstChild("HullNode")
+    if not hn then return end
+    local bb = Instance.new("BillboardGui")
+    bb.Name, bb.Adornee, bb.AlwaysOnTop = "LarbLabel", hn, true
+    bb.Size, bb.StudsOffset = UDim2.fromOffset(240, 30), Vector3.new(0, 7, 0)
+    bb.Parent = Root
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency, t.Size = 1, UDim2.fromScale(1, 1)
+    t.Font, t.TextSize = Enum.Font.GothamBold, 14
+    t.TextColor3, t.TextStrokeTransparency = Color3.new(1, 1, 1), 0.4
+    t.Parent = bb
+    e.label, e.text = bb, t
+end
+
+local function destroyEntry(e)
+    if e.hl then e.hl:Destroy() end
+    if e.label then e.label:Destroy() end
+    clearWeak(e)
+    if e.conn then e.conn:Disconnect() end
+end
+
+local function needCands()
+    return Config.Silent or Config.SilentHE or Config.ShowLineAP or Config.ShowLineHE
+end
+
+local function syncEntry(e, now)
+    if Config.Enemy then
+        if not e.hl then -- note: Roblox only renders 31 Highlights at once
+            local h = Instance.new("Highlight")
+            h.Adornee, h.DepthMode = e.vehicle, Enum.HighlightDepthMode.AlwaysOnTop
+            h.FillColor, h.FillTransparency = Color3.fromRGB(255, 60, 60), 0.75
+            h.OutlineColor, h.OutlineTransparency = Color3.new(1, 1, 1), 0
+            h.Parent = Root
+            e.hl = h
+        end
+    elseif e.hl then e.hl:Destroy(); e.hl = nil end
+
+    local wantLabel = Config.Names or Config.Dist
+    if wantLabel and not e.label then makeLabel(e)
+    elseif not wantLabel and e.label then e.label:Destroy(); e.label, e.text = nil, nil end
+
+    if Config.Weak then
+        if (e.dirty or not e.mods) and now - e.lastBuild > 3 then
+            buildWeak(e); e.dirty = false; e.lastBuild = now
+        end
+    elseif e.mods then clearWeak(e); e.dirty = true end
+
+    if needCands() then
+        if (e.candDirty or not e.cands) and now - e.candAt > 3 then
+            buildCands(e); e.candDirty = false; e.candAt = now
+        end
+    end
+end
+
+local function reconcile()
+    local folder = workspace:FindFirstChild("Vehicles")
+    if not folder then return end
+    local now, alive = os.clock(), {}
+    for _, v in ipairs(folder:GetChildren()) do
+        if wantTrack(v) then
+            alive[v] = true
+            local e = tracked[v]
+            if not e then
+                e = { vehicle = v, dirty = true, lastBuild = -1e9, candDirty = true, candAt = -1e9 }
+                e.conn = v.DescendantAdded:Connect(function(d)
+                    if d:IsA("BasePart") then e.dirty = true; e.candDirty = true end
+                end)
+                tracked[v] = e
+            end
+            syncEntry(e, now)
+        end
+    end
+    for v, e in pairs(tracked) do
+        if not alive[v] then destroyEntry(e); tracked[v] = nil end
+    end
+end
+local function refreshAll()
+    for _, e in pairs(tracked) do e.dirty, e.lastBuild = true, -1e9 end
+    reconcile()
+end
+
+local function updateLabels() -- 10 Hz: name + distance in metres
+    for _, e in pairs(tracked) do
+        if e.text then
+            local hn = e.vehicle:FindFirstChild("HullNode")
+            local _, n = ownerOf(e.vehicle)
+            local parts = {}
+            if Config.Names then parts[#parts + 1] = n or e.vehicle.Name end
+            if Config.Dist and hn then
+                parts[#parts + 1] = ("[%dm]"):format(math.floor((hn.Position - Camera.CFrame.Position).Magnitude * STUD_MM / 1000 + 0.5))
+            end
+            e.text.Text = table.concat(parts, " ")
+            if hn and e.label.Adornee ~= hn then e.label.Adornee = hn end
+        end
+    end
+end
+
+-- ===== on-screen debug lines (toggle in menu) =====
+local dbgGui = Instance.new("ScreenGui")
+dbgGui.Name, dbgGui.IgnoreGuiInset, dbgGui.ResetOnSpawn, dbgGui.Parent = "LarbDbg", true, false, Root
+local function mkDbg(y)
+    local t = Instance.new("TextLabel")
+    t.AnchorPoint, t.Position, t.Size = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, y), UDim2.fromOffset(620, 24)
+    t.BackgroundColor3, t.BackgroundTransparency = Color3.new(0, 0, 0), 0.4
+    t.TextColor3, t.Font, t.TextSize, t.Visible = Color3.new(1, 1, 1), Enum.Font.GothamBold, 14, false
+    t.Parent = dbgGui
+    return t
+end
+local dbgText, dbgText2 = mkDbg(120), mkDbg(148)
+local function why(msg)
+    dbgText.Visible = Config.Debug
+    if Config.Debug then dbgText.Text = msg end
+end
+local function why2(msg)
+    dbgText2.Visible = Config.Debug
+    if Config.Debug then dbgText2.Text = msg end
+end
+
+-- ===== helpers for our own vehicle =====
+local function ownChassisName()
+    return LocalPlayer:GetAttribute("CrewChassis") or ("Chassis" .. LocalPlayer.Name)
+end
+-- our own vehicle exists as a copy in both VehiclesSim and Vehicles
+local function ownChassisList()
+    local name = ownChassisName()
+    local out = {}
+    for _, f in ipairs({ "VehiclesSim", "Vehicles" }) do
+        local folder = workspace:FindFirstChild(f)
+        local c = folder and folder:FindFirstChild(name)
+        if c then out[#out + 1] = c end
+    end
+    return out
+end
+
+-- the gun mount: its LookVector is the bore direction (the game aims its circle with it)
+local mountCache, mountAt = nil, 0
+local function gunMount()
+    local ok, m = pcall(function() return GS.GunMount end)
+    if ok and typeof(m) == "Instance" and m:IsA("BasePart") and m:IsDescendantOf(workspace) then
+        mountCache = m
+        return m
+    end
+    if mountCache and mountCache:IsDescendantOf(workspace) then return mountCache end
+    local now = os.clock()
+    if now - mountAt < 1 then return nil end
+    mountAt = now
+    for _, c in ipairs(ownChassisList()) do -- game path: Gun.<GunStr>.Fixed.GunMount
+        local g = c:FindFirstChild("GunMount", true)
+        if g and g:IsA("BasePart") then mountCache = g; return g end
+    end
+    mountCache = nil
+end
+
+-- the game's round reticle: AttachCrosshair under HullNode of our own vehicle
+local function gameCircle()
+    for _, c in ipairs(ownChassisList()) do
+        local hn = c:FindFirstChild("HullNode")
+        local att = hn and hn:FindFirstChild("AttachCrosshair")
+        if att then return att end
+    end
+end
+
+-- ===== "+" crosshair (War Thunder Mobile style), sits inside the game's own circle =====
+local WHITE = Color3.new(1, 1, 1)
+local AIM_COLORS = { -- deep colours, readable in daylight
+    red = Color3.fromRGB(215, 10, 10), yellow = Color3.fromRGB(255, 185, 0), green = Color3.fromRGB(0, 140, 40),
+}
+local aimState = "white"
+
+local aimGui = Instance.new("ScreenGui")
+aimGui.Name, aimGui.IgnoreGuiInset, aimGui.ResetOnSpawn, aimGui.DisplayOrder, aimGui.Parent = "LarbAim", true, false, 50, Root
+local cross = Instance.new("Frame")
+cross.AnchorPoint, cross.BackgroundTransparency, cross.Size, cross.Visible = Vector2.new(0.5, 0.5), 1, UDim2.fromOffset(26, 26), false
+cross.Parent = aimGui
+local bars = {}
+for i = 1, 2 do
+    local b = Instance.new("Frame")
+    b.AnchorPoint, b.Position, b.BorderSizePixel, b.BackgroundColor3 = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), 0, WHITE
+    b.Size = (i == 1) and UDim2.new(1, 0, 0, 2) or UDim2.new(0, 2, 1, 0)
+    local s = Instance.new("UIStroke") -- thin black edge so white stays visible on bright sky
+    s.Thickness, s.Color, s.Transparency = 1, Color3.new(0, 0, 0), 0.15
+    s.Parent = b
+    b.Parent = cross
+    bars[i] = b
+end
+
+-- 30 Hz: what does the bore line hit? (enemy vehicles only, so walls/trees never hide the result)
+local function updateAim()
+    aimState = "white"
+    if not Config.Aim then return why("") end
+    local mount = gunMount()
+    if not mount then return why("aim: GunMount not found (not in a vehicle?)") end
+
+    local list = {}
+    for v in pairs(tracked) do list[#list + 1] = v end
+    if #list == 0 then return why("aim: no enemy tracked (team / Chassis name)") end
+
+    local origin, dir = mount.Position, mount.CFrame.LookVector
+    local p = RaycastParams.new()
+    p.FilterType = Enum.RaycastFilterType.Include
+    p.FilterDescendantsInstances = list
+    local hit = workspace:Raycast(origin, dir * 8000, p)
+    if not hit then return why("aim: bore line is not on any enemy") end
+
+    local vehicle
+    for v in pairs(tracked) do if hit.Instance:IsDescendantOf(v) then vehicle = v; break end end
+    if not vehicle then return why("aim: hit part has no tracked vehicle") end
+
+    local meters = math.floor(hit.Distance * STUD_MM / 1000 + 0.5)
+    local res, seen = tracePen(origin, dir, vehicle, currentShell())
+    if not res then
+        return why(("aim: %dm no armour layer, parts: %s"):format(meters, table.concat(seen or {}, ", ")))
+    end
+    aimState = res.state
+    why(("aim: %dm %s [%s]"):format(meters, res.state, res.part.Name))
+end
+
+-- every frame, after the camera moved: stick the "+" onto the game's circle
+local function placeCross()
+    if not Config.Aim then cross.Visible = false; return end
+    local att = gameCircle()
+    local world
+    if att then
+        world = att.WorldPosition
+    else
+        local mount = gunMount()
+        if not mount then cross.Visible = false; return end
+        world = mount.Position + mount.CFrame.LookVector * 500
+    end
+    local v, onScreen = Camera:WorldToViewportPoint(world)
+    if not onScreen or v.Z <= 0 then cross.Visible = false; return end
+
+    local d = 30 -- circle diameter in px, read from the game's own frame
+    if att then
+        local bb = att:FindFirstChildOfClass("BillboardGui")
+        local fr = bb and bb:FindFirstChildOfClass("Frame")
+        if fr and fr.AbsoluteSize.X > 0 then d = fr.AbsoluteSize.X end
+    end
+    local L = math.clamp(d * 0.7, 12, 40)
+    cross.Size = UDim2.fromOffset(L, L)
+    cross.Position = UDim2.fromOffset(v.X, v.Y)
+    cross.Visible = true
+
+    local c = AIM_COLORS[aimState] or WHITE
+    for _, b in ipairs(bars) do b.BackgroundColor3 = c end
+end
+RunService:BindToRenderStep("LarbCross", Enum.RenderPriority.Last.Value, placeCross)
+
+-- ===== COMBAT: target picking + silent aim =====
+local function fovCenter()
+    local vs = Camera.ViewportSize
+    return Vector2.new(vs.X / 2, vs.Y / 2)
+end
+
+-- exactly ONE of the two silent aim switches must be on; both on = neither works
+local function silentMode()
+    if Config.Silent and not Config.SilentHE then return "ap" end
+    if Config.SilentHE and not Config.Silent then return "he" end
+    return nil
+end
+
+local function enemyVel(v)
+    local hn = v:FindFirstChild("HullNode")
+    local vel = hn and (hn:GetAttribute("SyncVel") or hn.AssemblyLinearVelocity) or Vector3.new(0, 0, 0)
+    if typeof(vel) ~= "Vector3" then vel = Vector3.new(0, 0, 0) end
+    return vel
+end
+
+-- AP mode: best "green" point inside the FOV circle (radius `rad`), enemies only.
+-- Ammo racks first (green shot whose end point is an ammo rack), otherwise any green point.
+local function pickTargetAP(origin, rad)
+    local center = fovCenter()
+    local shell = currentShell()
+    local ammoList, otherList = {}, {}
+    for v, e in pairs(tracked) do
+        if e.cands then
+            local vel = enemyVel(v)
+            for _, c in ipairs(e.cands) do
+                local part = c.part
+                if part.Parent then
+                    local sp, on = Camera:WorldToViewportPoint(part.Position)
+                    if on and sp.Z > 0 then
+                        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if d <= rad then
+                            local item = { vehicle = v, part = part, off = Vector3.new(0, 0, 0), pos = part.Position, vel = vel, d = d, hull = c.hull, ammo = c.ammo }
+                            if c.ammo then ammoList[#ammoList + 1] = item else otherList[#otherList + 1] = item end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(ammoList, function(a, b) return a.d < b.d end)
+    table.sort(otherList, function(a, b)
+        if (a.hull or false) ~= (b.hull or false) then return not a.hull end -- hull centre last
+        return a.d < b.d
+    end)
+
+    local n = 0
+    for _, it in ipairs(ammoList) do
+        n += 1; if n > 12 then break end
+        local v = it.pos - origin
+        if v.Magnitude > 0.5 then
+            local res = tracePen(origin, v.Unit, it.vehicle, shell)
+            if res and res.state == "green" and res.stop and isAmmoName(res.stop.Name) then return it end
+        end
+    end
+    n = 0
+    for _, it in ipairs(otherList) do
+        n += 1; if n > 12 then break end
+        local v = it.pos - origin
+        if v.Magnitude > 0.5 then
+            local res = tracePen(origin, v.Unit, it.vehicle, shell)
+            if res and res.state == "green" then return it end
+        end
+    end
+end
+
+-- HE mode: among hull armour plates inside the FOV circle (radius `rad`), the line with the LEAST
+-- armour that still gets through ("green") and ends inside the vehicle (roof / thin plates win).
+local function pickTargetHE(origin, rad)
+    local center = fovCenter()
+    local shell = currentShell()
+    local items = {}
+    for v, e in pairs(tracked) do
+        if e.armor then
+            local vel = enemyVel(v)
+            for _, c in ipairs(e.armor) do
+                local part = c.part
+                if part.Parent then
+                    local cf = part.CFrame
+                    for _, off in ipairs(c.offs) do
+                        local pos = cf:PointToWorldSpace(off)
+                        local sp, on = Camera:WorldToViewportPoint(pos)
+                        if on and sp.Z > 0 then
+                            local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                            if d <= rad then
+                                items[#items + 1] = { vehicle = v, part = part, off = off, pos = pos, vel = vel, d = d }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(items, function(a, b) return a.d < b.d end)
+    local best
+    for i = 1, math.min(#items, 60) do
+        local it = items[i]
+        local v = it.pos - origin
+        if v.Magnitude > 0.5 then
+            local res = tracePen(origin, v.Unit, it.vehicle, shell)
+            if res and res.state == "green" and res.stop and (not best or res.spent < best.spent) then
+                it.spent = res.spent
+                best = it
+            end
+        end
+    end
+    return best
+end
+
+-- Direction that makes the shell pass through the (moving) target point.
+-- Uses the game's own kinematics: pos(t) = O + dir*speed*3.57*t + shooterVel*t + (0,-g,0)*t^2/2
+local function solveDir(O, T, Tvel, speed, V, g)
+    local s = speed * SPEED_K
+    if type(s) ~= "number" or s <= 0 then return nil end
+    local t = (T - O).Magnitude / s
+    for _ = 1, 16 do
+        local Tt = T + Tvel * t
+        local D = (Tt - O) - V * t + Vector3.new(0, 0.5 * g * t * t, 0)
+        local nt = D.Magnitude / s
+        if nt > 30 then return nil end -- cannot reach
+        if math.abs(nt - t) < 1e-4 then t = nt; break end
+        t = nt
+    end
+    local Tt = T + Tvel * t
+    local D = (Tt - O) - V * t + Vector3.new(0, 0.5 * g * t * t, 0)
+    if D.Magnitude < 1e-3 then return nil end
+    return D.Unit
+end
+
+-- Silent aim = wrap the game's Trajectory.Trajectory(chassis, dir, speed, origin, caliber, gravity, vel, ...)
+-- and swap `dir` for our own chassis' main-gun shell. Everything else is passed through untouched.
+-- The hook is installed LAZILY from its own thread and only once we sit in a vehicle: by then the game
+-- has already required the module (we just get the cached table). Requiring it at load time can stall
+-- the whole script (and the menu with it) when the module is waiting for something.
+local TrajMod, origTraj
+local hooking, hookAt = false, 0
+local function ensureHook()
+    if TrajMod or hooking then return end
+    if os.clock() - hookAt < 2 then return end
+    if not gunMount() then return end -- not in a vehicle yet
+    hookAt = os.clock()
+    hooking = true
+    task.spawn(function()
+        local ok, m = pcall(function() return require(ReplicatedStorage.VehicleModuleScripts.Trajectory) end)
+        if ok and type(m) == "table" and type(m.Trajectory) == "function" then
+            local orig = m.Trajectory
+            local wrapped = function(chassis, dir, speed, origin, caliber, gravity, vel, pen, orient, flag, shell, barrel, enemies, mode, a, b, ...)
+                local sm = silentMode()
+                if sm and mode == "Main" and typeof(chassis) == "Instance" and chassis.Name == ownChassisName()
+                    and typeof(origin) == "Vector3" and typeof(vel) == "Vector3" and type(speed) == "number" and type(gravity) == "number" then
+                    local sname = (typeof(shell) == "Instance" and shell.Name) or currentShell().name
+                    if sname ~= "ATGM" and (sm == "ap" or isHEName(sname)) then
+                        local ok2, nd = pcall(function()
+                            local tgt
+                            if sm == "he" then tgt = pickTargetHE(origin, Config.FovHE)
+                            else tgt = pickTargetAP(origin, Config.FovAP) end
+                            if tgt then return solveDir(origin, tgt.pos, tgt.vel, speed, vel, gravity) end
+                        end)
+                        if ok2 and nd then dir = nd end
+                    end
+                end
+                return orig(chassis, dir, speed, origin, caliber, gravity, vel, pen, orient, flag, shell, barrel, enemies, mode, a, b, ...)
+            end
+            if pcall(function() m.Trajectory = wrapped end) then TrajMod, origTraj = m, orig end
+        end
+        hooking = false
+    end)
+end
+
+-- 15 Hz: current targets of both modes (drive the aim lines and the debug text)
+local targetAP, targetHE
+local function describe(t, mode)
+    if not t then return "none" end
+    if mode == "he" then
+        return ("%s [%s] %dmm"):format(t.vehicle.Name, t.part.Name, math.floor((t.spent or 0) + 0.5))
+    end
+    return ("%s [%s]%s"):format(t.vehicle.Name, t.part.Name, t.ammo and " AMMO" or "")
+end
+local function updateSilent()
+    targetAP, targetHE = nil, nil
+    local wantAP = Config.Silent or Config.ShowLineAP
+    local wantHE = Config.SilentHE or Config.ShowLineHE
+    if not (wantAP or wantHE) then return end
+    if Config.Silent or Config.SilentHE then ensureHook() end
+
+    local mount = gunMount()
+    if not mount then return why2("combat: GunMount not found (not in a vehicle?)") end
+    local shell = currentShell()
+    if shell.name == "ATGM" then return why2("combat: ATGM is not supported") end
+
+    local parts = {}
+    if Config.Silent and Config.SilentHE then parts[#parts + 1] = "BOTH Silent Aim ON = disabled" end
+    if wantAP then
+        targetAP = pickTargetAP(mount.Position, Config.FovAP)
+        parts[#parts + 1] = "AP: " .. describe(targetAP, "ap")
+    end
+    if wantHE then
+        if isHEName(shell.name) then
+            targetHE = pickTargetHE(mount.Position, Config.FovHE)
+            parts[#parts + 1] = "HE: " .. describe(targetHE, "he")
+        else
+            parts[#parts + 1] = "HE: needs HE shell (now " .. shell.name .. ")"
+        end
+    end
+    parts[#parts + 1] = TrajMod and "hook ok" or "hook pending"
+    why2("combat | " .. table.concat(parts, " | "))
+end
+
+-- FOV rings + aim lines (2D, so the lines are always visible through walls). One set per Silent Aim.
+local cGui = Instance.new("ScreenGui")
+cGui.Name, cGui.IgnoreGuiInset, cGui.ResetOnSpawn, cGui.DisplayOrder, cGui.Parent = "LarbCombat", true, false, 49, Root
+local function makeRing()
+    local ring = Instance.new("Frame")
+    ring.AnchorPoint, ring.BackgroundTransparency, ring.BorderSizePixel, ring.Visible = Vector2.new(0.5, 0.5), 1, 0, false
+    ring.Parent = cGui
+    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+    local rs = Instance.new("UIStroke", ring)
+    rs.Thickness, rs.Color, rs.Transparency = 1, WHITE, 0.15
+    return ring
+end
+local function makeLine()
+    local l = Instance.new("Frame")
+    l.AnchorPoint, l.BorderSizePixel, l.BackgroundColor3 = Vector2.new(0.5, 0.5), 0, WHITE
+    l.BackgroundTransparency, l.Visible = 0.1, false
+    l.Parent = cGui
+    return l
+end
+local ringAP, ringHE = makeRing(), makeRing()
+local lineAP, lineHE = makeLine(), makeLine()
+
+local function placeRing(ring, show, rad, c)
+    ring.Visible = show
+    if show then
+        ring.Position = UDim2.fromOffset(c.X, c.Y)
+        ring.Size = UDim2.fromOffset(rad * 2, rad * 2)
+    end
+end
+local function drawLine(line, show, t, a)
+    if not (show and t and t.part and t.part.Parent) then line.Visible = false; return end
+    local e, onE = Camera:WorldToViewportPoint(t.part.CFrame:PointToWorldSpace(t.off or Vector3.new(0, 0, 0)))
+    if not onE or e.Z <= 0 then line.Visible = false; return end
+    local b = Vector2.new(e.X, e.Y)
+    local d = b - a
+    local len = d.Magnitude
+    if len < 1 then line.Visible = false; return end
+    line.Size = UDim2.fromOffset(len, 1)
+    line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+    line.Rotation = math.deg(math.atan2(d.Y, d.X))
+    line.Visible = true
+end
+
+local function placeCombat()
+    local c = fovCenter()
+    placeRing(ringAP, Config.ShowFovAP, Config.FovAP, c)
+    placeRing(ringHE, Config.ShowFovHE, Config.FovHE, c)
+
+    local a = c
+    if Config.ShowLineAP or Config.ShowLineHE then
+        local att = gameCircle()
+        if att then
+            local s, onS = Camera:WorldToViewportPoint(att.WorldPosition)
+            if onS and s.Z > 0 then a = Vector2.new(s.X, s.Y) end
+        end
+    end
+    drawLine(lineAP, Config.ShowLineAP, targetAP, a)
+    drawLine(lineHE, Config.ShowLineHE, targetHE, a)
+end
+RunService:BindToRenderStep("LarbCombat", Enum.RenderPriority.Last.Value, placeCombat)
+
+-- ===== VISION: fog removal =====
+-- FogEnd/FogStart + every Atmosphere (Density/Haze) are forced each 0.25 s while on, because
+-- the game's weather/time code may keep changing them. Original values are put back when off.
+local FOG_START, FOG_END = 5e8, 1e9
+local fogSaved
+local function applyFog()
+    if not fogSaved then
+        fogSaved = { FogStart = Lighting.FogStart, FogEnd = Lighting.FogEnd, atmos = {} }
+    end
+    Lighting.FogStart = FOG_START
+    Lighting.FogEnd = FOG_END
+    for _, a in ipairs(Lighting:GetDescendants()) do
+        if a:IsA("Atmosphere") then
+            if not fogSaved.atmos[a] then fogSaved.atmos[a] = { Density = a.Density, Haze = a.Haze } end
+            a.Density = 0
+            a.Haze = 0
+        end
+    end
+end
+local function restoreFog()
+    if not fogSaved then return end
+    pcall(function()
+        if Lighting.FogEnd == FOG_END then Lighting.FogEnd = fogSaved.FogEnd end
+        if Lighting.FogStart == FOG_START then Lighting.FogStart = fogSaved.FogStart end
+        for a, v in pairs(fogSaved.atmos) do
+            if a.Parent then
+                if a.Density == 0 then a.Density = v.Density end
+                if a.Haze == 0 then a.Haze = v.Haze end
+            end
+        end
+    end)
+    fogSaved = nil
+end
+local function setNoFog(on)
+    Config.NoFog = on
+    if on then applyFog() else restoreFog() end
+end
+
+-- ===== VISION: greenery removal (trees / grass / bushes) =====
+-- Visual only: matching parts get Transparency = 1 (collisions untouched) and the original value
+-- is stored so toggling off restores them. Terrain grass is turned off via Terrain.Decoration.
+-- A part matches when its own name or one of its 3 nearest parents contains one of these words
+-- (names are split on CamelCase and non-letters, so "Fire" never matches "fir").
+local GREEN = {}
+for _, w in ipairs({
+    "tree", "trees", "pine", "pines", "spruce", "fir", "birch", "oak", "palm", "sapling", "conifer",
+    "bush", "bushes", "shrub", "shrubs", "hedge", "fern", "ferns", "brush", "weed", "weeds", "vine", "vines",
+    "grass", "leaf", "leaves", "foliage", "branch", "branches", "flower", "flowers",
+}) do GREEN[w] = true end
+
+local SKIP_TOP = { Vehicles = true, VehiclesSim = true, Projectiles = true, Camera = true, Drones = true, Terrain = true }
+local hidden = {} -- part -> original Transparency
+local greenConn, greenToken = nil, 0
+
+local function nameHit(name)
+    local s = name:gsub("(%l)(%u)", "%1 %2")
+    for w in s:lower():gmatch("%a+") do
+        if GREEN[w] then return true end
+    end
+    return false
+end
+local function isGreenery(inst)
+    local cur, depth = inst, 0
+    while cur and cur ~= workspace and depth <= 3 do
+        if nameHit(cur.Name) then return true end
+        cur = cur.Parent
+        depth += 1
+    end
+    return false
+end
+local function skipTop(inst)
+    local top = inst
+    while top.Parent and top.Parent ~= workspace do top = top.Parent end
+    if SKIP_TOP[top.Name] then return true end
+    return Players:FindFirstChild(top.Name) ~= nil -- player characters
+end
+local function hideIfGreen(d)
+    if not Config.NoGreen or hidden[d] then return end
+    if not d:IsA("BasePart") or d.ClassName == "Terrain" then return end
+    if skipTop(d) or not isGreenery(d) then return end
+    hidden[d] = d.Transparency
+    d.Transparency = 1
+end
+
+local terrainDecoOrig
+local function terrainDeco(hide)
+    local T = workspace:FindFirstChildOfClass("Terrain")
+    if not T then return end
+    if hide then
+        if terrainDecoOrig == nil then
+            local v
+            if gethiddenproperty then
+                local ok, r = pcall(gethiddenproperty, T, "Decoration")
+                if ok then v = r end
+            end
+            if v == nil then
+                local ok, r = pcall(function() return T.Decoration end)
+                if ok then v = r end
+            end
+            if v == nil then v = true end
+            terrainDecoOrig = v
+        end
+        local done = sethiddenproperty and pcall(sethiddenproperty, T, "Decoration", false)
+        if not done then pcall(function() T.Decoration = false end) end
+    elseif terrainDecoOrig ~= nil then
+        local done = sethiddenproperty and pcall(sethiddenproperty, T, "Decoration", terrainDecoOrig)
+        if not done then pcall(function() T.Decoration = terrainDecoOrig end) end
+        terrainDecoOrig = nil
+    end
+end
+
+local function scanGreen() -- chunked so a big map never freezes the game
+    greenToken += 1
+    local token = greenToken
+    task.spawn(function()
+        local list = workspace:GetDescendants()
+        for i, d in ipairs(list) do
+            if token ~= greenToken or not Config.NoGreen then return end
+            hideIfGreen(d)
+            if i % 2500 == 0 then task.wait() end
+        end
+    end)
+end
+local function enforceGreen() -- 1 Hz: the game's LOD code may flip Transparency back
+    for part in pairs(hidden) do
+        if part.Parent then
+            if part.Transparency ~= 1 then part.Transparency = 1 end
+        else
+            hidden[part] = nil
+        end
+    end
+end
+local function restoreGreen()
+    for part, orig in pairs(hidden) do
+        if part.Parent then pcall(function() part.Transparency = orig end) end
+    end
+    hidden = {}
+end
+local function setNoGreen(on)
+    Config.NoGreen = on
+    if on then
+        terrainDeco(true)
+        scanGreen()
+        if not greenConn then greenConn = workspace.DescendantAdded:Connect(hideIfGreen) end
+    else
+        greenToken += 1
+        if greenConn then greenConn:Disconnect(); greenConn = nil end
+        restoreGreen()
+        terrainDeco(false)
+    end
+end
+
+-- ===== loops =====
+local acc = { rec = 0, lab = 0, aim = 0, sil = 0, fog = 0, grn = 0 }
+conns[#conns + 1] = RunService.Heartbeat:Connect(function(dt)
+    Camera = workspace.CurrentCamera
+    acc.rec += dt; acc.lab += dt; acc.aim += dt; acc.sil += dt; acc.fog += dt; acc.grn += dt
+    if acc.rec >= 0.5 then acc.rec = 0; reconcile() end
+    if acc.lab >= 0.1 then acc.lab = 0; updateLabels() end
+    if acc.aim >= 1 / 30 then acc.aim = 0; updateAim() end
+    if acc.sil >= 1 / 15 then acc.sil = 0; updateSilent() end
+    if acc.fog >= 0.25 then acc.fog = 0; if Config.NoFog then pcall(applyFog) end end
+    if acc.grn >= 1 then acc.grn = 0; if Config.NoGreen then enforceGreen() end end
+end)
+
+genv.__LARB_ESP = { Destroy = function()
+    if TrajMod and origTraj then pcall(function() TrajMod.Trajectory = origTraj end) end
+    pcall(function() RunService:UnbindFromRenderStep("LarbCross") end)
+    pcall(function() RunService:UnbindFromRenderStep("LarbCombat") end)
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+    pcall(function() Config.NoFog = false; restoreFog() end)
+    pcall(function() Config.NoGreen = false; greenToken += 1; if greenConn then greenConn:Disconnect() end; restoreGreen(); terrainDeco(false) end)
+    for _, e in pairs(tracked) do destroyEntry(e) end
+    Root:Destroy()
+end }
+
+-- ===== UI ADAPTER: assumes WindUI-style methods. If your lib differs, edit only these 4 =====
+local UI_OK = true
+local function safe(f, ...)
+    local ok, err = pcall(f, ...)
+    if not ok then UI_OK = false; warn("[LarbESP] UI adapter mismatch:", err) end
+    return ok
+end
+local function newTab(title) local t; safe(function() t = Window:Tab({ Title = title }) end); return t end
+local function addSection(tab, title) if tab then safe(function() tab:Section({ Title = title }) end) end end
+local function addToggle(tab, title, default, cb)
+    if tab then safe(function() tab:Toggle({ Title = title, Default = default, Callback = cb }) end) end
+end
+local function addSlider(tab, title, min, max, default, cb)
+    if tab then safe(function() tab:Slider({ Title = title, Value = { Min = min, Max = max, Default = default }, Callback = cb }) end) end
+end
+
+local function set(key) return function(v) Config[key] = v end end
+local function bind(key) return function(v) Config[key] = v; refreshAll() end end
+local function bindWeak(key) return function(v) Config.Weakpoint[key] = v; refreshAll() end end
+local function guard(f)
+    return function(v)
+        local ok, err = pcall(f, v)
+        if not ok then warn("[LarbESP]", err) end
+    end
+end
+
+-- Combat tab: two independent sets (own switch, own FOV ring, own aim line, own FOV size)
+local combat = newTab("Combat")
+addSection(combat, "Silent Aim")
+addToggle(combat, "Silent Aim", false, bind("Silent"))
+addToggle(combat, "แสดงวง fov", false, set("ShowFovAP"))
+addToggle(combat, "แสดงเส้นเล็ง", false, bind("ShowLineAP"))
+addSlider(combat, "ปรับวง fov", 30, 500, Config.FovAP, function(v) Config.FovAP = v end)
+addSection(combat, "Silent Aim HE")
+addToggle(combat, "Silent Aim HE", false, bind("SilentHE"))
+addToggle(combat, "แสดงวง fov", false, set("ShowFovHE"))
+addToggle(combat, "แสดงเส้นเล็ง", false, bind("ShowLineHE"))
+addSlider(combat, "ปรับวง fov", 30, 500, Config.FovHE, function(v) Config.FovHE = v end)
+
+-- ESP tab
+local esp = newTab("ESP")
+addSection(esp, "หลัก")
+addToggle(esp, "ESP รถถังศัตรู", false, bind("Enemy"))
+addToggle(esp, "ไฮไลท์จุดอ่อน", false, bind("Weak"))
+addToggle(esp, "  ลังกระสุน (ส้ม)", true, bindWeak("Ammo"))
+addToggle(esp, "  ถังน้ำมัน (ม่วง)", true, bindWeak("Fuel"))
+addToggle(esp, "  เครื่องยนต์/เกียร์ (ฟ้า)", true, bindWeak("Engine"))
+addToggle(esp, "  ลูกเรือ (ชมพู)", true, bindWeak("Crew"))
+addToggle(esp, "  ปืน/ท้ายลำกล้อง (ขาว)", true, bindWeak("Gun"))
+addToggle(esp, "  หม้อน้ำ (น้ำเงิน)", true, bindWeak("Radiator"))
+addToggle(esp, "เป้า + ในวงกลม (ขาว=ไม่โดนเกราะ แดง=ไม่เข้า เหลือง=อาจเข้า เขียว=เข้า)", false, bind("Aim"))
+addSlider(esp, "ช่วงสีเหลือง (±%)", 5, 40, Config.Tolerance, function(v) Config.Tolerance = v end)
+addSlider(esp, "Penetration สำรอง (mm)", 20, 1000, Config.ManualPen, function(v) Config.ManualPen = v end)
+addSlider(esp, "Ricochet Angle สำรอง (°)", 40, 90, Config.ManualRico, function(v) Config.ManualRico = v end)
+addToggle(esp, "แสดงสาเหตุบนจอ (debug)", false, bind("Debug"))
+
+addSection(esp, "เมนูรอง")
+addToggle(esp, "แสดงชื่อผู้เล่น", false, bind("Names"))
+addToggle(esp, "แสดงระยะผู้เล่น", false, bind("Dist"))
+
+-- Vision tab
+local vision = newTab("การมองเห็น")
+addSection(vision, "การมองเห็น")
+addToggle(vision, "ลบหมอก", false, guard(setNoFog))
+addToggle(vision, "ลบสีเขียว", false, guard(setNoGreen))
+
+if not UI_OK then -- menu failed: run the ESP features so something works (Silent Aim stays off)
+    Config.Enemy, Config.Weak, Config.Aim, Config.Names, Config.Dist = true, true, true, true, true
+    refreshAll()
+end
