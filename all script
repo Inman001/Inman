@@ -25,13 +25,20 @@ local ESP_RENDER_NAME = "ESPUpdateLoop_Mobile"
 pcall(function() RunService:UnbindFromRenderStep(AIM_RENDER_NAME) end)
 pcall(function() RunService:UnbindFromRenderStep(ESP_RENDER_NAME) end)
 
---// ตำแหน่งต้นทางที่ใช้วัดระยะ (ตัวเรา ถ้าไม่มีใช้กล้อง)
+--// ตำแหน่งตัวเรา (ถ้าไม่มีใช้ตำแหน่งกล้อง)
 local function getOrigin()
     local char = LocalPlayer.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if root then return root.Position end
     local cam = Workspace.CurrentCamera
     return cam and cam.CFrame.Position or Vector3.new(0, 0, 0)
+end
+
+--// ตัวเรายังมีชีวิตอยู่ไหม
+local function isLocalAlive()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    return hum ~= nil and hum.Health > 0
 end
 
 --// แคชเพื่อน ใช้ร่วมกันทั้งสองเอมบอท
@@ -88,7 +95,6 @@ local function raycastVisible(targetPart, targetCharacter, bypassWall)
 end
 
 --// GUI สำหรับวาดในเกม (วง FOV, จุดเล็ง, ESP, ไฮไลท์)
---// IgnoreGuiInset = true: พิกัดของ GUI ตรงกับพิกัด viewport ที่ WorldToViewportPoint ใช้
 local GAME_UI_NAME = "PrivateFeatureUI_Mobile"
 local OldGameUI = LocalPlayer:WaitForChild("PlayerGui"):FindFirstChild(GAME_UI_NAME)
 if OldGameUI then OldGameUI:Destroy() end
@@ -123,7 +129,7 @@ local AimTeamCheck       = true
 local AimFriendCheck     = true
 local AimLockedTarget    = nil
 local AimFOVRadius       = 100
-local AimMaxDistance     = 1000 -- ระยะไกลสุด (studs)
+local AimShowFov         = false
 
 local AimTargetMode = 1 -- 1=หัว, 2=ลำตัว, 3=ลำตัว แล้วค่อยหัว
 local AimTargetModeByName = { ["หัว"] = 1, ["ลำตัว"] = 2, ["หัว/ลำตัว"] = 3 }
@@ -141,7 +147,7 @@ AimFOVCircle.Parent = ScreenGui
 Instance.new("UICorner", AimFOVCircle).CornerRadius = UDim.new(1, 0)
 local AimFOVStroke = Instance.new("UIStroke", AimFOVCircle)
 AimFOVStroke.Thickness = 2
-AimFOVStroke.Color = Color3.fromRGB(255, 85, 85)
+AimFOVStroke.Color = Color3.fromRGB(255, 255, 255)
 AimFOVStroke.Transparency = 0.2
 
 AimToggles:Toggle({
@@ -153,6 +159,11 @@ AimToggles:Toggle({
     Title = "Aimbot Smooth",
     Default = false,
     Callback = function(state) AimSmoothEnabled = state end
+})
+AimToggles:Toggle({
+    Title = "แสดงวง FOV",
+    Default = false,
+    Callback = function(state) AimShowFov = state end
 })
 AimToggles:Toggle({
     Title = "เล็งทะลุกำแพง",
@@ -175,11 +186,6 @@ AimSettings:Dropdown({
     Values = { "หัว", "ลำตัว", "หัว/ลำตัว" },
     Default = "หัว",
     Callback = function(option) AimTargetMode = AimTargetModeByName[option] or 1 end
-})
-AimSettings:Slider({
-    Title = "ระยะไกลสุดที่เล็งได้",
-    Min = 10, Max = 5000, Default = 1000, Step = 10, Suffix = " studs",
-    Callback = function(value) AimMaxDistance = value end
 })
 AimSettings:Slider({
     Title = "ขนาด FOV",
@@ -222,7 +228,7 @@ local function aimBasicValid(character)
     return true
 end
 
--- จุดเล็งจริง: เช็คระยะก่อน แล้วค่อยยิง raycast
+-- จุดเล็งจริง: ยิง raycast เช็คกำแพง
 local function aimGetPoint(character)
     local head  = character:FindFirstChild("Head")
     local torso = aimGetTorso(character)
@@ -237,10 +243,8 @@ local function aimGetPoint(character)
         if head then table.insert(candidates, head) end
     end
 
-    local origin = getOrigin()
     for _, part in ipairs(candidates) do
-        if (part.Position - origin).Magnitude <= AimMaxDistance
-            and raycastVisible(part, character, AimWallbangEnabled) then
+        if raycastVisible(part, character, AimWallbangEnabled) then
             return part.Position
         end
     end
@@ -316,14 +320,15 @@ RunService:BindToRenderStep(AIM_RENDER_NAME, Enum.RenderPriority.Camera.Value + 
     local center = aimGetScreenCenter()
     AimFOVCircle.Position = UDim2.fromOffset(center.X, center.Y)
 
-    local aimActive = AimNormalEnabled or AimSmoothEnabled
-    AimFOVCircle.Visible = aimActive
+    -- ตัวเราตายอยู่ ห้ามแตะกล้อง
+    local aimActive = (AimNormalEnabled or AimSmoothEnabled) and isLocalAlive()
+    AimFOVCircle.Visible = aimActive and AimShowFov
     if not aimActive then
         AimLockedTarget = nil
         return
     end
 
-    -- ตรวจเป้าที่ล็อกอยู่: ยังใช้ได้ไหม / ยังอยู่ในวง FOV และระยะไหม
+    -- ตรวจเป้าที่ล็อกอยู่: ยังใช้ได้ไหม / ยังอยู่ในวง FOV ไหม
     local aimPoint = nil
     if AimLockedTarget then
         if aimBasicValid(AimLockedTarget) then
@@ -402,7 +407,6 @@ local SilentConfig = {
     Enabled     = false,
     ShowFov     = false,
     FovRadius   = 150,
-    MaxDistance = 1000, -- ระยะไกลสุด (studs)
     AimPart     = "Head",
     TeamCheck   = false,
     FriendCheck = false,
@@ -411,7 +415,7 @@ local SilentConfig = {
 
 local SilentTarget = nil -- BasePart ของเป้าปัจจุบัน
 
---// วง FOV (Frame ใน ScreenGui เดียวกับ Aimbot พิกัดตรงกับกลางจอจริง)
+--// วง FOV (Frame ใน ScreenGui เดียวกับ Aimbot)
 local SilentFOVCircle = Instance.new("Frame")
 SilentFOVCircle.Name = "SilentFOVCircle"
 SilentFOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -425,7 +429,7 @@ SilentFOVStroke.Thickness = 2
 SilentFOVStroke.Color = Color3.fromRGB(255, 255, 255)
 SilentFOVStroke.Transparency = 0.2
 
---// ไฮไลท์สีชมพูบนเป้าที่ Silent Aim ล็อกอยู่ (ทำงานเองโดยไม่ต้องเปิด ESP)
+--// ไฮไลท์สีชมพูบนเป้าที่ Silent Aim ล็อกอยู่ (ไม่ต้องเปิด ESP)
 local SilentHighlight = Instance.new("Highlight")
 SilentHighlight.Name = "SilentAimTargetHighlight"
 SilentHighlight.FillColor = Color3.fromRGB(255, 105, 180)
@@ -436,27 +440,32 @@ SilentHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 SilentHighlight.Enabled = false
 SilentHighlight.Parent = ScreenGui
 
+local function silentClearTarget()
+    SilentTarget = nil
+    SilentHighlight.Enabled = false
+    SilentHighlight.Adornee = nil
+end
+
 local function silentBasicValid(p)
     if p == LocalPlayer then return false end
     if SilentConfig.TeamCheck and isTeammate(p) then return false end
     if SilentConfig.FriendCheck and isFriend(p) then return false end
 
     local char = p.Character
-    if not char then return false end
+    if not char or not char.Parent then return false end
     local hum = char:FindFirstChildOfClass("Humanoid")
     return hum ~= nil and hum.Health > 0
 end
 
--- เช็ค FOV + ระยะก่อน แล้วค่อยยิง raycast เฉพาะคนที่เข้าเงื่อนไข
+-- เช็ค FOV ก่อน แล้วค่อยยิง raycast เฉพาะคนที่อยู่ในวง
 local function silentGetTarget(cam, center)
     local best, bestDist = nil, SilentConfig.FovRadius
-    local origin = getOrigin()
 
     for _, p in ipairs(Players:GetPlayers()) do
         if silentBasicValid(p) then
             local char = p.Character
             local part = char:FindFirstChild(SilentConfig.AimPart)
-            if part and (part.Position - origin).Magnitude <= SilentConfig.MaxDistance then
+            if part then
                 local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                 if onScreen then
                     local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
@@ -476,9 +485,16 @@ track(RunService.RenderStepped:Connect(function()
 
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
-    local active = SilentConfig.Enabled
 
-    SilentTarget = active and silentGetTarget(cam, center) or nil
+    -- ตัวเราตายหรือยังไม่เกิด = ปิดการทำงานทั้งหมดชั่วคราว (hook จะปล่อยผ่านเอง)
+    local active = SilentConfig.Enabled and isLocalAlive()
+
+    if active then
+        local ok, result = pcall(silentGetTarget, cam, center)
+        SilentTarget = ok and result or nil
+    else
+        SilentTarget = nil
+    end
 
     -- วง FOV
     local showFov = active and SilentConfig.ShowFov
@@ -502,11 +518,50 @@ track(RunService.RenderStepped:Connect(function()
     end
 end))
 
--- เปลี่ยนทิศ raycast เฉพาะที่ยิงออกมาจากแถวกล้อง/ตัวเรา (ไม่ยุ่งกับ raycast อื่นของเกม)
-local function silentNearShooter(origin)
+-- ตายแล้วล้างเป้าทันที (ไม่รอเฟรมถัดไป)
+local function silentHookCharacter(char)
+    local hum = char:WaitForChild("Humanoid", 10)
+    if hum then
+        track(hum.Died:Connect(silentClearTarget))
+    end
+end
+track(LocalPlayer.CharacterAdded:Connect(function(char)
+    silentClearTarget()
+    silentHookCharacter(char)
+end))
+if LocalPlayer.Character then task.spawn(silentHookCharacter, LocalPlayer.Character) end
+
+--// ตัวป้องกันกล้อง: ไม่ยุ่งกับ raycast ที่มาจากสคริปต์ระบบ (PlayerModule/กล้อง/CoreGui)
+local function silentCallerIsProtected()
+    if not getcallingscript then return false end
+    local ok, scr = pcall(getcallingscript)
+    if not ok or typeof(scr) ~= "Instance" then return false end
+
+    local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+    if playerScripts and scr:IsDescendantOf(playerScripts) then return true end
+    if scr:IsDescendantOf(game:GetService("CoreGui")) then return true end
+    return false
+end
+
+--// เปลี่ยนทิศ raycast เฉพาะที่ "ยิงออกจากแถวตัวเรา" และ "ยาวพอเป็นกระสุน"
+--// ray สั้น ๆ (เช่นของกล้อง) ปล่อยผ่านเสมอ
+local MIN_SHOT_LENGTH = 15
+local function silentRedirect(origin, dir)
+    local target = SilentTarget
+    if not (SilentAlive and target and target.Parent) then return nil end
+    if typeof(origin) ~= "Vector3" or typeof(dir) ~= "Vector3" then return nil end
+    if dir.Magnitude < MIN_SHOT_LENGTH then return nil end
+
     local cam = Workspace.CurrentCamera
-    if cam and (origin - cam.CFrame.Position).Magnitude < 25 then return true end
-    return (origin - getOrigin()).Magnitude < 25
+    local nearCam = cam and (origin - cam.CFrame.Position).Magnitude < 25
+    local nearMe  = (origin - getOrigin()).Magnitude < 25
+    if not (nearCam or nearMe) then return nil end
+
+    if silentCallerIsProtected() then return nil end
+
+    local toTarget = target.Position - origin
+    if toTarget.Magnitude < 0.01 then return nil end
+    return toTarget.Unit * dir.Magnitude
 end
 
 local silentOldIndex, silentOldNamecall
@@ -514,11 +569,14 @@ local silentOldIndex, silentOldNamecall
 if SilentHooksOK then
     local okIndex, errIndex = pcall(function()
         silentOldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-            if SilentAlive and self == SilentMouse and SilentTarget and not checkcaller() then
-                if key == "Hit" then
-                    return SilentTarget.CFrame
-                elseif key == "Target" then
-                    return SilentTarget
+            if SilentAlive and SilentTarget and self == SilentMouse and not checkcaller() then
+                if key == "Hit" or key == "Target" then
+                    local ok, skip = pcall(silentCallerIsProtected)
+                    local target = SilentTarget
+                    if ok and not skip and target and target.Parent then
+                        if key == "Hit" then return target.CFrame end
+                        return target
+                    end
                 end
             end
             return silentOldIndex(self, key)
@@ -533,29 +591,28 @@ if SilentHooksOK then
             if SilentAlive and SilentTarget and self == Workspace and not checkcaller() then
                 if method == "Raycast" then
                     local args = table.pack(...)
-                    local origin, dir = args[1], args[2]
-                    if typeof(origin) == "Vector3" and typeof(dir) == "Vector3"
-                        and silentNearShooter(origin) then
-                        local toTarget = SilentTarget.Position - origin
-                        if toTarget.Magnitude > 0 then
-                            args[2] = toTarget.Unit * dir.Magnitude
-                            return silentOldNamecall(self, table.unpack(args, 1, args.n))
-                        end
+                    local ok, newDir = pcall(silentRedirect, args[1], args[2])
+                    if setnamecallmethod then setnamecallmethod(method) end
+                    if ok and newDir then
+                        args[2] = newDir
+                        return silentOldNamecall(self, table.unpack(args, 1, args.n))
                     end
 
                 elseif method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRay" then
                     local args = table.pack(...)
                     local ray = args[1]
-                    if typeof(ray) == "Ray" and silentNearShooter(ray.Origin) then
-                        local toTarget = SilentTarget.Position - ray.Origin
-                        if toTarget.Magnitude > 0 then
-                            args[1] = Ray.new(ray.Origin, toTarget.Unit * ray.Direction.Magnitude)
+                    if typeof(ray) == "Ray" then
+                        local ok, newDir = pcall(silentRedirect, ray.Origin, ray.Direction)
+                        if setnamecallmethod then setnamecallmethod(method) end
+                        if ok and newDir then
+                            args[1] = Ray.new(ray.Origin, newDir)
                             return silentOldNamecall(self, table.unpack(args, 1, args.n))
                         end
                     end
                 end
             end
 
+            if setnamecallmethod then setnamecallmethod(method) end
             return silentOldNamecall(self, ...)
         end))
     end)
@@ -570,6 +627,7 @@ SilentToggles:Toggle({
             warn("[SilentAim] executor นี้ไม่รองรับ hook ที่จำเป็น เปิดไปก็ไม่ทำงาน")
         end
         SilentConfig.Enabled = state
+        if not state then silentClearTarget() end
     end
 })
 SilentToggles:Toggle({
@@ -604,11 +662,6 @@ SilentSettings:Dropdown({
     Values = { "Head", "HumanoidRootPart" },
     Default = "Head",
     Callback = function(option) SilentConfig.AimPart = option end
-})
-SilentSettings:Slider({
-    Title = "ระยะไกลสุดที่เล็งได้",
-    Min = 10, Max = 5000, Default = 1000, Step = 10, Suffix = " studs",
-    Callback = function(value) SilentConfig.MaxDistance = value end
 })
 SilentSettings:Slider({
     Title = "ขนาด FOV",
@@ -693,7 +746,7 @@ local function ManageESP()
     local Camera = Workspace.CurrentCamera
     if not Camera then return end
 
-    -- ปิดทุกอย่างอยู่ ก็ล้างของค้างแล้วออกเลย ไม่ต้องวนผู้เล่นทุกเฟรม
+    -- ปิดทุกอย่างอยู่ ก็ล้างของค้างแล้วออกเลย
     if not (ESP_Normal or ESP_Highlight or ESP_Health or ESP_Dot) then
         ESPDot.Visible = false
         if next(HighlightCache) or next(HealthBarCache) then clearESP() end
@@ -861,5 +914,5 @@ env.LarbCleanup = function()
     table.clear(Connections)
 
     clearESP()
-    pcall(function() ScreenGui:Destroy() end) -- ลบวง FOV และไฮไลท์ชมพูไปด้วย
+    pcall(function() ScreenGui:Destroy() end)
 end
