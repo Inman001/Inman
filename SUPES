@@ -44,6 +44,8 @@ local S = {
     infCloak = false, keepCloak = false, tpMul = 1, showPower = false,
     autoBandage = false, bandageAt = 50,
     killTrack = true,
+    laserLimbs = false,
+    reachUnlock = false,
 }
 
 local running = true
@@ -99,6 +101,10 @@ local ClientSS   = safeRequire({ "Client", "SuperSpeed" })
 local Inventory  = safeRequire({ "Client", "Inventory" })
 local ActionHandler = safeRequire({ "Client", "ActionHandler" })
 local HealingMod = safeRequire({ "Gameplay", "Weapons", "Healing" })
+local LaserMod   = safeRequire({ "Gameplay", "Combat", "LaserEyes" })
+local LimbSys    = safeRequire({ "Gameplay", "Character", "LimbSystem" })
+local GQ         = safeRequire({ "Utility", "Presentation", "GraphicsQuality" })
+local Settings   = safeRequire({ "Data", "SettingsHandler" })
 
 local Target = nil -- { model, part } of the current aim target, refreshed every frame
 
@@ -132,7 +138,7 @@ end)
 H.silent = hook(AimProvider, "GetAimRay", function(old, opts)
     local r = old(opts)
     if S.silent and Target and r and r.Origin then
-        local p = Target.part
+        local p = Target.silentPart or Target.part
         if p and p.Parent then
             local d = p.Position - r.Origin
             if d.Magnitude > 0.1 then r.Direction = d.Unit end
@@ -206,6 +212,27 @@ local function powerOf(m)
     local ok, id = pcall(Powers.Of, m)
     if ok and type(id) == "string" then return POWER_NAMES[id] or id end
     return nil
+end
+
+---------------------------------------------------------------- game settings
+-- The phone's render distance slider is locked while the game's own safety, GraphicsQuality.MobileReachCap(),
+-- returns 0 (that is the "capped on this device to prevent crashes" state). Return the maximum instead and the
+-- slider unlocks; the chosen level goes through the game's normal MobileRenderDistance setting.
+H.reachCap = hook(GQ, "MobileReachCap", function(old, ...) if S.reachUnlock then return 3 end return old(...) end)
+hook(GQ, "ReachReady", function(old, ...) if S.reachUnlock then return true end return old(...) end)
+
+-- level 0 = automatic, 1..4 = the 230 / 450 / 700 / 900 stud steps the game's slider offers
+local REACH_LEVELS = { "อัตโนมัติ", "230 สตัด", "450 สตัด", "700 สตัด", "900 สตัด" }
+local function setReach(level)
+    if not (Settings and Settings.Set) then return false end
+    return (pcall(function() Settings:Set("MobileRenderDistance", level) end))
+end
+local function currentReach()
+    if Settings and Settings._Valid and Settings.Get then
+        local ok, v = pcall(function() return Settings:Get("MobileRenderDistance") end)
+        if ok and tonumber(v) then return math.clamp(math.round(tonumber(v)), 0, 4) end
+    end
+    return 0
 end
 
 ---------------------------------------------------------------- entity helpers
@@ -390,6 +417,60 @@ local function triggerStep(cam, c)
     end
 end
 
+-- Homelander laser: the primary action fires the laser only when the laser item is the equipped item
+-- (that is the game's own condition); with a gun equipped the normal aim part is used.
+local function laserEquipped()
+    local c = LP.Character
+    if not (c and LaserMod and LaserMod.Has and LaserMod.ITEM and Inventory and Inventory.GetEquippedItem) then
+        return false
+    end
+    local ok, has = pcall(LaserMod.Has, c)
+    return ok and has == true and Inventory.GetEquippedItem() == LaserMod.ITEM
+end
+
+-- limb state comes from the game's LimbSystem: a severed limb has its first part flagged "LimbRemoved"
+local function limbGone(m, logical)
+    if not (LimbSys and LimbSys.IsMissing) then return false end
+    local ok, r = pcall(LimbSys.IsMissing, m, logical)
+    return ok and r == true
+end
+
+local function limbPart(m, logical)
+    local parts = LimbSys and LimbSys.Constants and LimbSys.Constants.PARTS
+    local names = parts and parts[logical]
+    local p = m:FindFirstChild((names and names[1]) or logical)
+    return (p and p:IsA("BasePart")) and p or nil
+end
+
+-- of the limbs in `list` that are still attached, the one nearest to where we are aiming
+local function nearestLimb(cam, center, m, list)
+    local best, bestD
+    for _, name in ipairs(list) do
+        if not limbGone(m, name) then
+            local p = limbPart(m, name)
+            if p then
+                local sp = cam:WorldToViewportPoint(p.Position)
+                local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                if not bestD or d < bestD then best, bestD = p, d end
+            end
+        end
+    end
+    return best
+end
+
+-- legs first (one severed leg is enough), then the arms (both must be severed), then the head
+local function laserLimbPart(m, cam, center)
+    if not (limbGone(m, "LeftLeg") or limbGone(m, "RightLeg")) then
+        local p = nearestLimb(cam, center, m, { "LeftLeg", "RightLeg" })
+        if p then return p end
+    end
+    if not (limbGone(m, "LeftArm") and limbGone(m, "RightArm")) then
+        local p = nearestLimb(cam, center, m, { "LeftArm", "RightArm" })
+        if p then return p end
+    end
+    return m:FindFirstChild("Head")
+end
+
 local function step(dt)
     local cam = workspace.CurrentCamera
     if not cam then return end
@@ -401,6 +482,13 @@ local function step(dt)
         ring.Size = UDim2.fromOffset(S.fov * 2, S.fov * 2)
     end
     Target = need and getTarget(cam, c) or nil
+    if Target and S.silent and S.laserLimbs and laserEquipped() then
+        if Players:FindFirstChild(Target.model.Name) then
+            Target.silentPart = laserLimbPart(Target.model, cam, c) -- players: legs, arms, then head
+        else
+            Target.silentPart = Target.model:FindFirstChild("Head")  -- NPCs: just the head
+        end
+    end
     if S.aimbot and Target and aimActive() then
         local goal = CFrame.lookAt(cam.CFrame.Position, Target.part.Position)
         local a = 1 - (1 - math.clamp(S.smooth / 100, 0.02, 1)) ^ (dt * 60)
@@ -964,7 +1052,7 @@ local function unload()
     running = false
     for _, k in ipairs({ "aimbot", "silent", "trigger", "hitbox", "espOn", "infStamina",
         "autoPick", "noCd", "infPower", "godFlag", "noDrain", "heartGuard", "infCloak", "keepCloak",
-        "showPower", "autoBandage", "killTrack" }) do
+        "showPower", "autoBandage", "killTrack", "laserLimbs", "reachUnlock" }) do
         S[k] = false
     end
     S.recoil, S.spread = 100, 100
@@ -1002,6 +1090,8 @@ sAim:Slider({ Title = "ความนุ่มนวล", Min = 1, Max = 100, S
 
 local sSil = Combat:Section({ Title = "เล็งเงียบ" })
 sSil:Toggle({ Title = "เปิดเล็งเงียบ", Default = false, Callback = function(v) S.silent = v end })
+sSil:Toggle({ Title = "โหมดเลเซอร์โฮม (ขา → แขน → หัว)", Default = false, Callback = function(v) S.laserLimbs = v end })
+sSil:Label({ Title = "ใช้เฉพาะตอนถือเลเซอร์ตา | ผู้เล่น: ขาขาดข้างเดียว → แขนขาดทั้งสอง → หัว | NPC: เล็งหัว | ถือปืนจะเล็งตามจุดที่เลือกไว้ตามปกติ" })
 
 local sTgt = Combat:Section({ Title = "การเลือกเป้า" })
 sTgt:Dropdown({ Title = "ประเภทเป้า", Values = { "ผู้เล่น", "NPC", "ตำรวจ" }, Multi = true,
@@ -1135,3 +1225,17 @@ sInfo:Toggle({ Title = "แสดงพลังของผู้เล่น (
 sInfo:Label({ Title = ("สถานะ hook  แฟลก:%s  บิน:%s  วิ่งเร็ว:%s  ล่องหน:%s  วาร์ป:%s"):format(
     okTxt(H.flagCd and H.flagInf and H.flagGod), okTxt(H.fly),
     okTxt(H.drain and ClientSS and ClientSS.Cut), okTxt(H.cloak), okTxt(H.tp)) })
+
+-- 5) ตั้งค่า (ระบบตั้งค่าของเกม)
+local Cfg = Window:Tab({ Title = "ตั้งค่า" })
+
+local sReach = Cfg:Section({ Title = "ระยะเรนเดอร์ (มือถือ)" })
+sReach:Toggle({ Title = "ปลดล็อกระยะเรนเดอร์", Default = false, Callback = function(v) S.reachUnlock = v end })
+sReach:Dropdown({ Title = "ระดับระยะเรนเดอร์", Values = REACH_LEVELS, Default = REACH_LEVELS[currentReach() + 1],
+    Callback = function(v)
+        for i, name in ipairs(REACH_LEVELS) do
+            if name == v then setReach(i - 1) break end
+        end
+    end })
+sReach:Label({ Title = "ปลดล็อกแล้วเปิดหน้าตั้งค่าของเกมใหม่ สไลเดอร์ในเกมถึงจะกดได้ | ระยะสูงอาจกระตุกหรือแครชบนเครื่องอ่อน" })
+sReach:Label({ Title = "สถานะ hook ปลดล็อก: " .. okTxt(H.reachCap) })
