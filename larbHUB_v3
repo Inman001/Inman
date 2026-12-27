@@ -290,7 +290,7 @@ function Lib:CreateWindow(opts)
         return new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1 }, parent)
     end
 
-    -- adds Toggle / Slider / Button / Label / Dropdown to `obj`;
+    -- adds Toggle / Slider / Button / Label / Input / Dropdown to `obj`;
     -- getParent() returns the group frame the rows go into.
     local function attachElements(obj, getParent)
 
@@ -423,6 +423,46 @@ function Lib:CreateWindow(opts)
             lbl.TextWrapped = true
             local item = {}
             function item:Set(t) lbl.Text = tostring(t) end
+            return item
+        end
+
+        -- text box: Callback(text) fires when the user presses Enter or taps away
+        -- options: Title, Placeholder, Default, Flag, Callback, OnlyEnter, ClearOnEnter
+        function obj:Input(o)
+            o = o or {}
+            local holder = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1 }, getParent())
+            new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+
+            if o.Title then
+                local t = label(holder, o.Title, 13, Theme.Text, UDim2.new(), UDim2.new(1, 0, 0, 18))
+                t.LayoutOrder = 1
+            end
+
+            local box = new("TextBox", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = Theme.Item,
+                BackgroundTransparency = Alpha.Item, Text = tostring(o.Default or ""),
+                PlaceholderText = o.Placeholder or "", PlaceholderColor3 = Theme.Dim,
+                TextColor3 = Theme.Text, Font = Enum.Font.GothamMedium, TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false,
+                ClipsDescendants = true, LayoutOrder = 2 }, holder)
+            round(box, 8); stroke(box)
+            new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, box)
+
+            if o.Flag then Lib.Flags[o.Flag] = box.Text end
+
+            connect(box.FocusLost, function(enterPressed)
+                if o.OnlyEnter and not enterPressed then return end
+                local text = box.Text
+                emit(o, text)
+                if o.ClearOnEnter and enterPressed then box.Text = "" end
+            end)
+
+            local item = {}
+            function item:Get() return box.Text end
+            function item:Set(v)
+                box.Text = tostring(v or "")
+                if o.Flag then Lib.Flags[o.Flag] = box.Text end
+            end
             return item
         end
 
