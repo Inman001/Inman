@@ -1,6 +1,6 @@
 -- Larb-HUB v2 | ESP + Combat + Vision | tank game
 local UI = loadstring(game:HttpGet(
-    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB-v2"
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB_v2"
 ))()
 local Window = UI:CreateWindow({
     Title  = "Larb-HUB",
