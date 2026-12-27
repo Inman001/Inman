@@ -1,0 +1,716 @@
+local UI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB_v2"
+))()
+local Window = UI:CreateWindow({
+    Title  = "Larb-HUB",
+    Icon   = "rbxassetid://116768445874053",
+    Author = "Helmet Camera  | my Ui",
+})
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+
+----------------------------------------------------------------- state
+local State = {
+    debug = false,
+    esp = {
+        Enabled = false,
+        Allies = true,
+        Enemies = true,
+        Unknown = true,            -- ไม่รู้ทีม
+        MaxDistance = 1500,        -- studs
+        FillTransparency = 0.5,
+    },
+    reload = {
+        Enabled = false,
+        Mult = 1.5,                -- ความเร็วรีโหลด x เท่า
+    },
+    hitbox = {
+        Enabled = false,
+        Groups = { Head = true, Torso = true },
+        -- ขนาด x เท่าของเดิม แยกตามกลุ่ม (หัวใหญ่สุด ลำตัวเล็กสุด กันกลืนกัน)
+        Scale = { Head = 2.0, Torso = 1.2, Arms = 1.5, Legs = 1.5 },
+        ExpandHeight = false,      -- true = ลำตัว/แขน/ขา ขยายความสูงด้วย (เสี่ยงกลืนหัวกับส่วนอื่น)
+        Visible = false,           -- true = เห็นกล่องแยกสี / false = ซ่อน ตัวละครดูปกติ
+        IncludeNoTeam = false,     -- true = ขยาย NPC ที่ไม่มีทีมด้วย (ใช้กับโหมดบอท)
+    },
+}
+
+local COLORS = {
+    Blue = Color3.fromRGB(60, 140, 255),   -- Blue / ALPHA
+    Red = Color3.fromRGB(255, 60, 60),     -- Red / BRAVO
+    Unknown = Color3.fromRGB(200, 200, 200),
+}
+local TEAM_ALIASES = { BLUE = "Blue", ALPHA = "Blue", RED = "Red", BRAVO = "Red" }
+local BOT_TAGS = { "TF_BotRig", "RagdollCharacter", "TF_SquadStandIn" }
+local MAX_HIGHLIGHTS = 31
+
+-- ตัวละครของเกมเป็น R6: แขนสองข้างเป็นกลุ่มเดียว ขาสองข้างเป็นกลุ่มเดียว
+local GROUPS = {
+    Head = { "Head" },
+    Torso = { "Torso" },
+    Arms = { "Left Arm", "Right Arm" },
+    Legs = { "Left Leg", "Right Leg" },
+}
+local GROUP_ORDER = { "Head", "Torso", "Arms", "Legs" }
+local GROUP_COLORS = {                     -- สีกล่องตอนเปิด Show hitbox
+    Head = Color3.fromRGB(255, 70, 70),
+    Torso = Color3.fromRGB(255, 210, 60),
+    Arms = Color3.fromRGB(80, 220, 120),
+    Legs = Color3.fromRGB(70, 160, 255),
+}
+
+-- กระสุนของเกมทะลุ part ที่ Transparency >= 1 (Ballistics.passthrough) จึงห้ามตั้งถึง 1
+local HIDDEN_TRANSPARENCY = 0.99
+local SHOWN_TRANSPARENCY = 0.6
+
+----------------------------------------------------------------- shared helpers
+local function normalizeTeam(value)
+    if type(value) ~= "string" or value == "" then return nil end
+    return TEAM_ALIASES[string.upper(value)] or value
+end
+
+-- ทีมจากปลอกแขน TeamArmband ของเกม (SpecialMesh.VertexColor: ALPHA น้ำเงิน / BRAVO แดง)
+-- ใช้ได้กับทุกร่างที่มีปลอกแขน รวมถึงศพ/ragdoll ที่ไม่มี attribute ทีม
+local function armbandTeam(model)
+    local band = model:FindFirstChild("TeamArmband")
+    local handle = band and band:FindFirstChild("Handle")
+    local mesh = handle and handle:FindFirstChildOfClass("SpecialMesh")
+    if not mesh then return nil end
+    local c = mesh.VertexColor
+    if c.Z > c.X * 1.3 then return "Blue" end
+    if c.X > c.Z * 1.3 then return "Red" end
+    return nil
+end
+
+-- ทีมตัวเองตามที่เกมอ่าน (viewerTeam): TF_Team ก่อน แล้ว TF_NextTeam แล้วปลอกแขนของเรา
+local function myTeamName()
+    local t = normalizeTeam(LocalPlayer:GetAttribute("TF_Team"))
+        or normalizeTeam(LocalPlayer:GetAttribute("TF_NextTeam"))
+    if t then return t end
+    local char = LocalPlayer.Character
+    return char and armbandTeam(char) or nil
+end
+
+local function matchAttr(name)
+    local v = Workspace:GetAttribute(name)
+    if v == nil then v = ReplicatedStorage:GetAttribute(name) end
+    if v == nil then v = game:GetAttribute(name) end
+    return v
+end
+
+local function isFfa()
+    if matchAttr("TF_MatchFfa") == true then return true end
+    local mode = matchAttr("TF_MatchMode")
+    return type(mode) == "string" and string.lower(mode) == "ffa"
+end
+
+-- ทีมของตัวละครอื่นตามที่เกมอ่าน: ผู้เล่นต้อง TF_InMatch == true, บอทเก็บ TF_Team ไว้ที่ Model
+local function teamOf(model)
+    local plr = Players:GetPlayerFromCharacter(model)
+    if plr then
+        if plr:GetAttribute("TF_InMatch") ~= true then return nil end
+        return normalizeTeam(plr:GetAttribute("TF_Team"))
+    end
+    return normalizeTeam(model:GetAttribute("TF_Team"))
+end
+
+-- relation: "ally" | "enemy" | "unknown"
+-- "enemy" = รู้ทีมแน่นอนและต่างจากเรา (หรือโหมด FFA) รู้ไม่แน่นอน = "unknown" ไม่เดา
+local function classify(model, myTeam, ffa)
+    if CollectionService:HasTag(model, "TF_SquadStandIn") then
+        return "ally", COLORS[myTeam or ""] or COLORS.Unknown
+    end
+    if ffa then return "enemy", COLORS.Red end
+
+    local team = teamOf(model)
+    -- ไม่มี attribute ทีม: ดูปลอกแขน (ใช้เมื่อทีมเราเป็น Blue/Red เท่านั้น จะได้เทียบชนิดเดียวกัน)
+    if team == nil and (myTeam == "Blue" or myTeam == "Red") then
+        team = armbandTeam(model)
+    end
+    if team == nil then return "unknown", COLORS.Unknown end
+
+    local color = COLORS[team] or COLORS.Unknown
+    if myTeam == nil then return "unknown", color end
+    if team == myTeam then return "ally", color end
+    return "enemy", color
+end
+
+local function isAlive(model)
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    if model:GetAttribute("Corpse") == true then return false end
+    if CollectionService:HasTag(model, "TF_Corpse") then return false end
+    local parent = model.Parent
+    if parent and (parent.Name == "Corpses" or parent.Name == "Ragdolls") then return false end
+    return true
+end
+
+-- เกมสุ่มชื่อ part หัวฝั่ง client ต้องหาผ่าน Characters.part ของเกมเอง
+local Characters
+do
+    local ok, mod = pcall(function()
+        return require(ReplicatedStorage.Shared.Characters)
+    end)
+    if ok and type(mod) == "table" and type(mod.part) == "function" then
+        Characters = mod
+    end
+end
+
+local function getPart(model, name)
+    local part
+    if Characters then
+        local ok, p = pcall(Characters.part, model, name)
+        if ok then part = p end
+    end
+    if not part then part = model:FindFirstChild(name) end
+    if not part and name == "Head" then
+        -- สำรอง: ข้อต่อคอของ R6 ชี้ไปที่หัวเสมอ
+        local torso = model:FindFirstChild("Torso")
+        local neck = torso and torso:FindFirstChild("Neck")
+        if neck and neck:IsA("Motor6D") then part = neck.Part1 end
+    end
+    if part and part:IsA("BasePart") and part:IsDescendantOf(model) then
+        return part
+    end
+    return nil
+end
+
+local entities = {}
+local function refreshEntities()
+    table.clear(entities)
+    local seen = {}
+    local function add(model)
+        if model and model:IsA("Model") and not seen[model] and model ~= LocalPlayer.Character then
+            seen[model] = true
+            entities[#entities + 1] = model
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then add(p.Character) end
+    end
+    for _, tag in ipairs(BOT_TAGS) do
+        for _, m in ipairs(CollectionService:GetTagged(tag)) do add(m) end
+    end
+    local npcs = Workspace:FindFirstChild("Npcs")
+    if npcs then
+        for _, m in ipairs(npcs:GetChildren()) do add(m) end
+    end
+end
+
+----------------------------------------------------------------- ESP (highlight)
+local container = Instance.new("Folder")
+container.Name = "TeamEspHighlights"
+do
+    local ok = pcall(function()
+        container.Parent = (type(gethui) == "function" and gethui()) or CoreGui
+    end)
+    if not ok or container.Parent == nil then
+        container.Parent = Workspace.CurrentCamera or Workspace
+    end
+end
+
+local espHighlights = {} -- [Model] = Highlight
+
+local function hideAllEsp()
+    for _, hl in pairs(espHighlights) do
+        hl.Enabled = false
+        hl.Adornee = nil
+    end
+end
+
+local function updateEsp(myTeam, ffa, camPos)
+    local cfg = State.esp
+    local candidates = {}
+    for _, model in ipairs(entities) do
+        if model.Parent ~= nil and isAlive(model) then
+            local root = model:FindFirstChild("HumanoidRootPart")
+            if root and root:IsA("BasePart") then
+                local relation, color = classify(model, myTeam, ffa)
+                local show = (relation == "ally" and cfg.Allies)
+                    or (relation == "enemy" and cfg.Enemies)
+                    or (relation == "unknown" and cfg.Unknown)
+                if show then
+                    local dist = (root.Position - camPos).Magnitude
+                    if dist <= cfg.MaxDistance then
+                        candidates[#candidates + 1] = { model = model, dist = dist, color = color }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(candidates, function(a, b) return a.dist < b.dist end)
+
+    local active = {}
+    for i, c in ipairs(candidates) do
+        active[c.model] = true
+        local hl = espHighlights[c.model]
+        if i <= MAX_HIGHLIGHTS then
+            if not hl then
+                hl = Instance.new("Highlight")
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.Parent = container
+                espHighlights[c.model] = hl
+            end
+            hl.Adornee = c.model
+            hl.FillColor = c.color
+            hl.OutlineColor = c.color
+            hl.FillTransparency = cfg.FillTransparency
+            hl.OutlineTransparency = 0
+            hl.Enabled = true
+        elseif hl then
+            hl.Enabled = false
+            hl.Adornee = nil
+        end
+    end
+
+    for model, hl in pairs(espHighlights) do
+        if not active[model] then
+            hl.Enabled = false
+            hl.Adornee = nil
+            if model.Parent == nil then
+                hl:Destroy()
+                espHighlights[model] = nil
+            end
+        end
+    end
+end
+
+----------------------------------------------------------------- Hitbox expander
+local originals = {} -- [BasePart] = { Size, Transparency, CanCollide, Massless, Color, Material }
+local visuals = {}   -- [BasePart] = ตัวจำลองขนาดเดิม (ใช้ตอนซ่อนฮิตบล็อก)
+local wanted = {}    -- [BasePart] = ชื่อกลุ่ม  ชิ้นที่กำลังขยายอยู่
+
+local function destroyVisual(part)
+    local v = visuals[part]
+    if v then
+        v:Destroy()
+        visuals[part] = nil
+    end
+end
+
+local function restorePart(part, o)
+    if part.Parent then
+        part.Size = o.Size
+        part.Transparency = o.Transparency
+        part.CanCollide = o.CanCollide
+        part.Massless = o.Massless
+        part.Color = o.Color
+    end
+end
+
+-- ตัวจำลองไว้แทนชิ้นจริงที่ถูกซ่อน: ขนาดเดิม ยึดกับที่ ตามตำแหน่งชิ้นจริงทุกเฟรม
+-- ไม่รับ raycast (CanQuery = false) กระสุนจึงโดนชิ้นจริงที่ขยายอยู่
+-- ไม่มี Shirt/Pants เพราะเกมใส่ลายผ่าน Humanoid กับชิ้นจริงเท่านั้น
+local function makeVisual(part, o)
+    local v = Instance.new("Part")
+    v.Name = "LarbVisual"
+    v.Anchored = true
+    v.CanCollide = false
+    v.CanQuery = false
+    v.CanTouch = false
+    v.Massless = true
+    v.Size = o.Size
+    v.Color = o.Color
+    v.Material = o.Material
+    v.Reflectance = part.Reflectance
+    v.Transparency = o.Transparency
+    v.CFrame = part.CFrame
+    for _, child in ipairs(part:GetChildren()) do
+        if child:IsA("DataModelMesh") or child:IsA("Decal")
+            or child:IsA("Texture") or child:IsA("SurfaceAppearance") then
+            child:Clone().Parent = v
+        end
+    end
+    v.Parent = part
+    return v
+end
+
+-- หัวขยายทุกแกน ส่วนอื่นขยายแค่ความกว้าง/ความลึก (Y คงเดิม) ไม่ให้ไปครอบหัวหรือกลืนกัน
+local function scaleVector(group)
+    local hb = State.hitbox
+    local s = hb.Scale[group]
+    if group == "Head" or hb.ExpandHeight then
+        return Vector3.new(s, s, s)
+    end
+    return Vector3.new(s, 1, s)
+end
+
+-- ทุก 0.1 วินาที: เลือกว่าชิ้นไหนต้องขยาย / คืนชิ้นที่ไม่ต้องแล้ว
+local function rebuildHitboxTargets(myTeam, ffa)
+    local hb = State.hitbox
+    local newWanted = {}
+
+    if hb.Enabled then
+        for _, model in ipairs(entities) do
+            if model.Parent ~= nil and isAlive(model) then
+                local relation = classify(model, myTeam, ffa)
+                -- ขยายเฉพาะศัตรูที่ยืนยันแล้ว ทีมเดียวกันและตัวที่ไม่รู้ทีมไม่โดน
+                -- ยกเว้นเปิด IncludeNoTeam จะรวม NPC (ไม่ใช่ผู้เล่น) ที่ไม่มีทีมด้วย
+                local targetable = relation == "enemy"
+                    or (relation == "unknown" and hb.IncludeNoTeam
+                        and Players:GetPlayerFromCharacter(model) == nil)
+                if targetable then
+                    for groupName in pairs(hb.Groups) do
+                        local names = GROUPS[groupName]
+                        if names then
+                            for _, partName in ipairs(names) do
+                                local part = getPart(model, partName)
+                                if part then
+                                    newWanted[part] = groupName
+                                    if not originals[part] then
+                                        originals[part] = {
+                                            Size = part.Size,
+                                            Transparency = part.Transparency,
+                                            CanCollide = part.CanCollide,
+                                            Massless = part.Massless,
+                                            Color = part.Color,
+                                            Material = part.Material,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    for part, o in pairs(originals) do
+        if not newWanted[part] then
+            destroyVisual(part)
+            restorePart(part, o)
+            originals[part] = nil
+        end
+    end
+    wanted = newWanted
+end
+
+-- ทุกเฟรม (ลำดับ render สุดท้าย): บังคับขนาด/ความโปร่งใส/สีให้ตรงกับที่ตั้งไว้
+-- เปลี่ยนขนาดหรือ Show hitbox แล้วมีผลทันที ไม่ต้องปิดเปิดตัวขยาย
+local function enforceHitboxes()
+    local hb = State.hitbox
+    for part, group in pairs(wanted) do
+        local o = originals[part]
+        if o and part.Parent then
+            local sv = scaleVector(group)
+            local target = Vector3.new(o.Size.X * sv.X, o.Size.Y * sv.Y, o.Size.Z * sv.Z)
+            if part.Size ~= target then part.Size = target end
+            if part.CanCollide then part.CanCollide = false end
+            if not part.Massless then part.Massless = true end
+
+            if hb.Visible then
+                local want = math.max(o.Transparency, SHOWN_TRANSPARENCY)
+                if part.Transparency ~= want then part.Transparency = want end
+                local color = GROUP_COLORS[group]
+                if part.Color ~= color then part.Color = color end
+                destroyVisual(part)
+            else
+                local want = math.max(o.Transparency, HIDDEN_TRANSPARENCY)
+                if part.Transparency ~= want then part.Transparency = want end
+                if part.Color ~= o.Color then part.Color = o.Color end
+                local v = visuals[part]
+                if not v or not v.Parent then
+                    v = makeVisual(part, o)
+                    visuals[part] = v
+                end
+                v.CFrame = part.CFrame
+            end
+        end
+    end
+end
+
+local function restoreAllHitboxes()
+    for part, o in pairs(originals) do
+        destroyVisual(part)
+        restorePart(part, o)
+        originals[part] = nil
+    end
+    table.clear(wanted)
+end
+
+----------------------------------------------------------------- Fast reload
+-- เกมคุมความเร็วแอนิเมชันรีโหลดด้วย: speed = reloadSpeedModifier / WeaponControlService.reloadScale()
+-- ลด reloadScale ลง = แอนิเมชันเร็วขึ้น ขั้นตอนป้อนกระสุนผูกกับ keyframe ของแอนิเมชัน เลยเร็วตาม
+local weaponSvc            -- nil = ยังไม่หา, false = หาไม่เจอ
+local origReloadScale
+local reloadFallback = false
+local trackBase = {}       -- [AnimationTrack] = { speed }
+local animators, lastAnimScan = {}, 0
+
+local function findWeaponService()
+    if weaponSvc ~= nil then return weaponSvc or nil end
+    local found
+    for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+        if d.Name == "WeaponControlService" and d:IsA("ModuleScript")
+            and string.find(d:GetFullName(), "Weapon.Client", 1, true) then
+            found = d
+            break
+        end
+    end
+    local ok, svc = false, nil
+    if found then ok, svc = pcall(require, found) end
+    if ok and type(svc) == "table" and type(svc.reloadScale) == "function" then
+        weaponSvc = svc
+    else
+        weaponSvc = false
+    end
+    return weaponSvc or nil
+end
+
+local function restoreTracks()
+    for track, base in pairs(trackBase) do
+        pcall(function() track:AdjustSpeed(base.speed) end)
+        trackBase[track] = nil
+    end
+end
+
+local function applyReload()
+    local r = State.reload
+    local svc = findWeaponService()
+    if r.Enabled then
+        if svc then
+            if not origReloadScale then origReloadScale = svc.reloadScale end
+            svc.reloadScale = function()
+                return origReloadScale() / State.reload.Mult
+            end
+            reloadFallback = false
+        else
+            -- ไม่เจอ service ของเกม: ไล่เร่งแอนิเมชันที่ชื่อมี "reload" แทน
+            reloadFallback = true
+            warn("[Larb] WeaponControlService not found, using animation fallback")
+        end
+    else
+        if svc and origReloadScale then
+            svc.reloadScale = origReloadScale
+            origReloadScale = nil
+        end
+        reloadFallback = false
+        restoreTracks()
+    end
+end
+
+local function scanAnimators()
+    table.clear(animators)
+    local char = LocalPlayer.Character
+    if char then
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("Animator") then animators[#animators + 1] = d end
+        end
+    end
+    local cam = Workspace.CurrentCamera
+    if cam then
+        for _, d in ipairs(cam:GetDescendants()) do
+            if d:IsA("Animator") then animators[#animators + 1] = d end
+        end
+    end
+end
+
+local function boostReloadTracks(now)
+    if now - lastAnimScan >= 1 then
+        lastAnimScan = now
+        scanAnimators()
+    end
+    for _, animator in ipairs(animators) do
+        if animator.Parent then
+            for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                local label = string.lower(track.Name)
+                if track.Animation then label ..= " " .. string.lower(track.Animation.Name) end
+                if string.find(label, "reload", 1, true) then
+                    local base = trackBase[track]
+                    if not base then
+                        base = { speed = track.Speed }
+                        trackBase[track] = base
+                    end
+                    track:AdjustSpeed(base.speed * State.reload.Mult)
+                end
+            end
+        end
+    end
+end
+
+----------------------------------------------------------------- debug
+local lastDebug = 0
+local function debugDump(now, myTeam, ffa)
+    if not State.debug or now - lastDebug < 3 then return end
+    lastDebug = now
+    print(string.format("[Larb] myTeam=%s ffa=%s entities=%d", tostring(myTeam), tostring(ffa), #entities))
+    for i, model in ipairs(entities) do
+        if i > 25 then break end
+        local relation = classify(model, myTeam, ffa)
+        print(string.format("  %s rel=%s attrTeam=%s band=%s player=%s alive=%s",
+            model.Name, relation, tostring(teamOf(model)), tostring(armbandTeam(model)),
+            tostring(Players:GetPlayerFromCharacter(model) ~= nil), tostring(isAlive(model))))
+    end
+end
+
+----------------------------------------------------------------- main loop
+local BIND_NAME = "LarbMain"
+local lastRefresh, lastTargets = 0, 0
+
+pcall(function() RunService:UnbindFromRenderStep(BIND_NAME) end)
+RunService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Last.Value, function()
+    local now = os.clock()
+    local cam = Workspace.CurrentCamera
+
+    if now - lastRefresh >= 0.25 then
+        lastRefresh = now
+        refreshEntities()
+    end
+
+    local myTeam = myTeamName()
+    local ffa = isFfa()
+
+    if State.esp.Enabled and cam then
+        updateEsp(myTeam, ffa, cam.CFrame.Position)
+    end
+
+    if now - lastTargets >= 0.1 then
+        lastTargets = now
+        rebuildHitboxTargets(myTeam, ffa)
+    end
+    enforceHitboxes()
+
+    if State.reload.Enabled and reloadFallback then
+        boostReloadTracks(now)
+    end
+
+    debugDump(now, myTeam, ffa)
+end)
+
+----------------------------------------------------------------- unload
+local unloaded = false
+local function unload()
+    if unloaded then return end
+    unloaded = true
+    pcall(function() RunService:UnbindFromRenderStep(BIND_NAME) end)
+    restoreAllHitboxes()
+    State.reload.Enabled = false
+    applyReload()
+    for _, hl in pairs(espHighlights) do hl:Destroy() end
+    table.clear(espHighlights)
+    container:Destroy()
+end
+_G.LarbUnload = unload
+
+-- ปุ่ม X ของ UI ทำลาย ScreenGui: ใช้เป็นสัญญาณให้ถอดฟีเจอร์ทั้งหมดด้วย
+do
+    local gui = ((type(gethui) == "function" and gethui()) or CoreGui):FindFirstChild("CCUI")
+    if gui then gui.Destroying:Connect(unload) end
+end
+
+----------------------------------------------------------------- UI
+local CombatTab = Window:Tab({ Title = "Combat" })
+local EspTab = Window:Tab({ Title = "ESP" })
+
+-- Combat: Reload
+local ReloadSection = CombatTab:Section({ Title = "Reload" })
+ReloadSection:Toggle({
+    Title = "Fast reload",
+    Default = false,
+    Callback = function(v)
+        State.reload.Enabled = v
+        applyReload()
+    end,
+})
+ReloadSection:Slider({
+    Title = "Reload speed",
+    Value = { Min = 100, Max = 400, Default = 150 },
+    Step = 25,
+    Suffix = "%",
+    Callback = function(v) State.reload.Mult = v / 100 end,
+})
+
+-- Combat: Hitbox
+local HitboxSection = CombatTab:Section({ Title = "Hitbox" })
+HitboxSection:Toggle({
+    Title = "Hitbox expander",
+    Default = false,
+    Callback = function(v) State.hitbox.Enabled = v end,
+})
+HitboxSection:Dropdown({
+    Title = "Parts",
+    Values = GROUP_ORDER,
+    Multi = true,
+    Default = { "Head", "Torso" },
+    Callback = function(list)
+        local map = {}
+        for _, name in ipairs(list) do map[name] = true end
+        State.hitbox.Groups = map
+    end,
+})
+for _, group in ipairs(GROUP_ORDER) do
+    HitboxSection:Slider({
+        Title = group .. " size",
+        Value = { Min = 100, Max = 400, Default = math.floor(State.hitbox.Scale[group] * 100 + 0.5) },
+        Step = 10,
+        Suffix = "%",
+        Callback = function(v) State.hitbox.Scale[group] = v / 100 end,
+    })
+end
+HitboxSection:Toggle({
+    Title = "Expand height",
+    Default = false,
+    Callback = function(v) State.hitbox.ExpandHeight = v end,
+})
+HitboxSection:Toggle({
+    Title = "Show hitbox",
+    Default = false,
+    Callback = function(v) State.hitbox.Visible = v end,
+})
+HitboxSection:Toggle({
+    Title = "Include no-team NPCs",
+    Default = false,
+    Callback = function(v) State.hitbox.IncludeNoTeam = v end,
+})
+HitboxSection:Toggle({
+    Title = "Debug (console)",
+    Default = false,
+    Callback = function(v) State.debug = v end,
+})
+
+-- ESP: Highlight
+local HighlightSection = EspTab:Section({ Title = "Highlight" })
+HighlightSection:Toggle({
+    Title = "Team highlight",
+    Default = false,
+    Callback = function(v)
+        State.esp.Enabled = v
+        if not v then hideAllEsp() end
+    end,
+})
+HighlightSection:Toggle({
+    Title = "Show enemies",
+    Default = true,
+    Callback = function(v) State.esp.Enemies = v end,
+})
+HighlightSection:Toggle({
+    Title = "Show allies",
+    Default = true,
+    Callback = function(v) State.esp.Allies = v end,
+})
+HighlightSection:Toggle({
+    Title = "Show unknown team",
+    Default = true,
+    Callback = function(v) State.esp.Unknown = v end,
+})
+HighlightSection:Slider({
+    Title = "Max distance",
+    Value = { Min = 100, Max = 3000, Default = 1500 },
+    Step = 50,
+    Callback = function(v) State.esp.MaxDistance = v end,
+})
+HighlightSection:Slider({
+    Title = "Fill transparency",
+    Value = { Min = 0, Max = 100, Default = 50 },
+    Step = 5,
+    Suffix = "%",
+    Callback = function(v) State.esp.FillTransparency = v / 100 end,
+})
