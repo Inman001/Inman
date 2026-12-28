@@ -41,6 +41,7 @@ local DEFAULTS = {
     TopMargin    = 70,
     Transparency = 0.25,   -- window see-through amount
     Blur         = 16,     -- 0 = off
+    -- open/close button: LeftGap/BottomGap = starting spot only, it can be dragged anywhere on screen
     ToggleBtn    = { Size = 34, LeftGap = 10, BottomGap = 16, DragSlop = 6 },
 }
 local DEFAULT_ID = "LarbUI2"
@@ -695,7 +696,8 @@ function Lib:CreateWindow(opts)
     end)
 
     ------------------------------------------------------------- open/close button
-    -- bottom-left (side by side when several windows exist), drag vertical only, a barely-moving press is a tap
+    -- floating button: drag it anywhere (both axes), it is clamped to the screen edges.
+    -- A press that barely moves counts as a tap and toggles the window.
     local Reopen = new("TextButton", {
         Size = UDim2.fromOffset(TB.Size, TB.Size), AnchorPoint = Vector2.new(0, 0),
         BackgroundColor3 = Theme.GradBottom, BackgroundTransparency = 0.3,
@@ -711,29 +713,36 @@ function Lib:CreateWindow(opts)
         round(reopenIcon, 8)
     end
 
-    local btnY = 0
-    local function setBtnY(y)
-        local maxY = math.max(screenSize().Y - TB.Size, 0)
-        btnY = math.clamp(y, 0, maxY)
-        Reopen.Position = UDim2.new(0, TB.LeftGap + slot * (TB.Size + 6), 0, btnY)
+    local btnX, btnY = 0, 0
+    local function setBtnPos(x, y)
+        local s = screenSize()
+        btnX = math.clamp(x, 0, math.max(s.X - TB.Size, 0))
+        btnY = math.clamp(y, 0, math.max(s.Y - TB.Size, 0))
+        Reopen.Position = UDim2.fromOffset(btnX, btnY)
     end
-    setBtnY(screenSize().Y - TB.Size - TB.BottomGap)
-    connect(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), function() setBtnY(btnY) end)
+    -- start bottom-left; with several windows the buttons start side by side
+    setBtnPos(TB.LeftGap + slot * (TB.Size + 6), screenSize().Y - TB.Size - TB.BottomGap)
+    -- pull it back on screen after a resize / rotation
+    connect(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), function() setBtnPos(btnX, btnY) end)
 
-    local btnDrag = { input = nil, moved = false, startY = 0, startBtnY = 0 }
+    local btnDrag = { input = nil, moved = false, startPos = Vector2.zero, startBtn = Vector2.zero }
     connect(Reopen.InputBegan, function(i)
         if btnDrag.input == nil and isPointer(i) then
             btnDrag.input, btnDrag.moved = i, false
-            btnDrag.startY, btnDrag.startBtnY = i.Position.Y, btnY
+            btnDrag.startPos = Vector2.new(i.Position.X, i.Position.Y)
+            btnDrag.startBtn = Vector2.new(btnX, btnY)
         end
     end)
     connect(UIS.InputChanged, function(i)
         local d = btnDrag.input
         if not d or not isMove(i) then return end
+        -- touch: follow only the finger that started on the button
         if d.UserInputType == Enum.UserInputType.Touch and i ~= d then return end
-        local dy = i.Position.Y - btnDrag.startY
-        if math.abs(dy) > TB.DragSlop then btnDrag.moved = true end
-        if btnDrag.moved then setBtnY(btnDrag.startBtnY + dy) end
+        local delta = Vector2.new(i.Position.X, i.Position.Y) - btnDrag.startPos
+        if delta.Magnitude > TB.DragSlop then btnDrag.moved = true end
+        if btnDrag.moved then
+            setBtnPos(btnDrag.startBtn.X + delta.X, btnDrag.startBtn.Y + delta.Y)
+        end
     end)
     connect(UIS.InputEnded, function(i)
         local d = btnDrag.input
