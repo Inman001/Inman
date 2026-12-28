@@ -1,0 +1,2050 @@
+local UI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Inman001/Inman/refs/heads/main/larbHUB_v3"
+))()
+
+local Window = UI:CreateWindow({
+    Title  = "Larb-HUB",
+    Icon   = "rbxassetid://116768445874053",
+    Author = "แปลภาษา | my Ui",
+})
+
+-- เพิ่มคำตรงนี้: { อังกฤษ, ไทย }
+-- เพิ่มคำ: หนึ่งบรรทัดต่อคำ อังกฤษ=ไทย
+local RAW_WORDS = [[
+#ทั่วไปและเกม
+hello=สวัสดี
+goodbye=ลาก่อน
+thank you=ขอบคุณ
+sorry=ขอโทษ
+you're welcome=ด้วยความยินดี
+yes=ใช่
+no=ไม่
+okay=โอเค
+please=ได้โปรด
+help=ช่วยด้วย
+friend=เพื่อน
+good luck=โชคดีนะ
+good game=เล่นได้ดีมาก
+well played=เล่นเก่งมาก
+nice shot=ยิงสวย
+nice try=พยายามได้ดี
+follow me=ตามฉันมา
+wait=รอก่อน
+let's go=ลุยเลย
+hurry up=เร็วเข้า
+attack=โจมตี
+defend=ป้องกัน
+retreat=ถอยก่อน
+enemy=ศัตรู
+teammate=เพื่อนร่วมทีม
+team=ทีม
+leader=หัวหน้า
+heal me=ฮีลฉันหน่อย
+revive me=ชุบฉันหน่อย
+cover me=คุ้มกันฉันด้วย
+reload=เปลี่ยนกระสุน
+ammo=กระสุน
+weapon=อาวุธ
+sword=ดาบ
+gun=ปืน
+shield=โล่
+armor=เกราะ
+health=พลังชีวิต
+damage=ความเสียหาย
+level up=เลเวลอัป
+quest=ภารกิจ
+mission complete=ภารกิจสำเร็จ
+boss=บอส
+monster=มอนสเตอร์
+item=ไอเทม
+rare item=ของหายาก
+inventory=กระเป๋าเก็บของ
+trade=แลกเปลี่ยน
+buy=ซื้อ
+sell=ขาย
+free=ฟรี
+money=เงิน
+win=ชนะ
+lose=แพ้
+draw=เสมอ
+respawn=เกิดใหม่
+spawn point=จุดเกิด
+safe zone=เขตปลอดภัย
+lag=แล็ก
+noob=มือใหม่
+pro=ผู้เล่นเก่ง
+cheater=คนโกง
+one more round=อีกตาหนึ่ง
+join me=มาร่วมกับฉัน
+i'm coming=กำลังไป
+behind you=ข้างหลังคุณ
+watch out=ระวัง
+run=วิ่ง
+hide=ซ่อน
+don't move=อย่าขยับ
+i got it=ฉันจัดการเอง
+trust me=เชื่อฉันสิ
+what happened=เกิดอะไรขึ้น
+are you okay=เป็นอะไรไหม
+i'm fine=ฉันไม่เป็นไร
+no way=ไม่มีทาง
+really=จริงเหรอ
+never give up=อย่ายอมแพ้
+it's a trap=มันเป็นกับดัก
+we have a problem=เรามีปัญหาแล้ว
+i have a plan=ฉันมีแผน
+it's over=มันจบแล้ว
+i'll be back=ฉันจะกลับมา
+save the world=กอบกู้โลก
+hero=ฮีโร่
+villain=ตัวร้าย
+secret=ความลับ
+revenge=การแก้แค้น
+destiny=โชคชะตา
+i love you=ฉันรักเธอ
+i miss you=ฉันคิดถึงเธอ
+good night=ราตรีสวัสดิ์
+see you again=แล้วเจอกันใหม่
+#สแลงวัยรุ่น
+skibidi=สกิบิดี้ (คำมั่วๆ กวนๆ)
+rizz=เสน่ห์ตกคน
+rizz=คารมดี
+sigma=ซิกม่า คนเท่สายเดี่ยว
+alpha=ตัวตึง
+ohio=แปลกประหลาด
+fanum tax=ขอแบ่งขนมหน่อย
+mewing=ทำกรามชัด
+aura=ออร่า
+aura farming=เก็กเท่สะสมออร่า
++1000 aura=เท่เกินต้าน
+-1000 aura=เสียทรงหมด
+mog=ข่มแบบขาดลอย
+cap=โม้
+no cap=ไม่โม้
+bet=จัดไป
+bruh=อิหยังวะ
+bro=พวก
+sus=มีพิรุธ
+delulu=มโน
+brainrot=สมองไหล
+npc=ทำตัวเหมือนบอท
+goat=ตัวพ่อ
+goat=ตัวแม่
+w=ปังมาก
+l=แป้กมาก
+ratio=โดนทัวร์แซง
+cringe=เขินแทน
+based=กล้าพูดกล้าทำ
+cooked=จบเห่แล้ว
+let him cook=ปล่อยให้เขาโชว์ของ
+ate=ทำถึง
+slay=ปังไม่ไหว
+it's giving=ได้ฟีลมาก
+vibe=ฟีล
+chill=ชิลๆ
+flex=อวด
+ghosting=หายเงียบ
+simp=คลั่งรัก
+salty=หัวร้อน
+tryhard=จริงจังเกิน
+clutch=พลิกเกมคนเดียว
+gg=จีจี
+ez=หมูมาก
+afk=ไม่อยู่หน้าจอ
+carry=แบกทีม
+feeder=ตัวถ่วง
+op=โกงเกิน
+glow up=สวยหล่อขึ้นผิดหูผิดตา
+fr=จริงดิ
+idk=ไม่รู้สิ
+lol=555
+lmao=ขำกลิ้ง
+omg=ตายแล้ว
+so good=ดีต่อใจ
+very good=เริ่ด
+awesome=ตึงมาก
+awesome=โคตรเจ๋ง
+amazing=จึ้งมาก
+cute=น่ารักตะมุตะมิ
+broke=ถังแตก
+sleepy=ง่วงจัด
+hungry=หิวไส้กิ่ว
+bored=เบื่ออะ
+confused=งงในดง
+shocked=ช็อตฟีล
+mood killer=ช็อตฟีล
+show off=ขิง
+nosy=เผือก
+gossip=เม้าท์มอย
+just kidding=หยอกๆ
+calm down=ใจเย็นวัยรุ่น
+what's up=ว่าไงวัยรุ่น
+so tired=หมดแรงข้าวต้ม
+so funny=ขำก๊าก
+unbelievable=เกินปุยมุ้ย
+for real=ของมันแน่
+fail=นก
+fail=แห้ว
+#คุยปกติ
+i=ฉัน
+you=คุณ
+we=เรา
+they=พวกเขา
+he=เขา
+she=เธอ
+this=อันนี้
+that=อันนั้น
+here=ตรงนี้
+there=ตรงนั้น
+what=อะไร
+who=ใคร
+where=ที่ไหน
+when=เมื่อไหร่
+why=ทำไม
+how=ยังไง
+how are you=สบายดีไหม
+what are you doing=ทำอะไรอยู่
+where are you=อยู่ไหน
+what's your name=ชื่ออะไร
+my name is=ฉันชื่อ
+nice to meet you=ยินดีที่ได้รู้จัก
+can=ได้
+cannot=ไม่ได้
+want=อยาก
+don't want=ไม่อยาก
+like=ชอบ
+have=มี
+don't have=ไม่มี
+go=ไป
+come=มา
+eat=กิน
+sleep=นอน
+play=เล่น
+game=เกม
+together=ด้วยกัน
+give me=ขอหน่อย
+for you=ให้คุณ
+today=วันนี้
+tomorrow=พรุ่งนี้
+yesterday=เมื่อวาน
+now=ตอนนี้
+later=ทีหลัง
+again=อีกครั้ง
+very=มาก
+good=ดี
+bad=แย่
+fun=สนุก
+i don't understand=ฉันไม่เข้าใจ
+i don't know=ฉันไม่รู้
+speak slowly=พูดช้าๆ หน่อย
+do you speak thai=พูดไทยได้ไหม
+i'm thai=ฉันเป็นคนไทย
+be my friend=เป็นเพื่อนกันไหม
+do you want to play=เล่นด้วยกันไหม
+wait a moment=รอแป๊บ
+have you eaten=กินข้าวยัง
+#แซวในเกม
+you're bad at this=กากจัง
+weak=อ่อน
+rookie=ไก่อ่อน
+you're a noob=มือใหม่ชัดๆ
+too easy=ง่ายเกินไป
+is that all=มีแค่นี้เหรอ
+go practice=ไปซ้อมมาใหม่
+so slow=ช้าเป็นเต่า
+can't aim=ยิงไม่โดนเลย
+are you blind=มองไม่เห็นเหรอ
+you're a burden=ตัวภาระ
+stop trolling=เลิกป่วนได้แล้ว
+cry about it=ไปร้องไห้ไป
+don't be mad=อย่าหัวร้อน
+you got lucky=ฟลุ๊คอะดิ
+stop camping=เลิกดักได้แล้ว
+#ประโยคคุยกัน
+what are you doing=ทำไร
+what are you doing=ทำอะไร
+where are you=อยู่ไหนอะ
+where are you going=ไปไหน
+where are you from=มาจากไหน
+how old are you=อายุเท่าไหร่
+are you free=ว่างไหม
+i'm bored=เบื่อจัง
+i'm hungry=หิวแล้ว
+i'm sleepy=ง่วงแล้ว
+i'm busy=ไม่ว่าง
+i'm back=กลับมาแล้ว
+let's play=มาเล่นกัน
+invite=ชวน
+can i join=ขอเล่นด้วย
+add me=แอดมาหน่อย
+can we be friends=เป็นเพื่อนได้ไหม
+wait for me=รอด้วย
+come here=มานี่
+go away=ไปไกลๆ
+stop it=หยุดได้แล้ว
+what is this=นี่อะไร
+how much=เท่าไหร่
+can you help me=ช่วยหน่อยได้ไหม
+say it again=พูดอีกทีสิ
+i'm just kidding=ล้อเล่น
+that's funny=ตลกอะ
+you're so good=เก่งจัง
+you're cute=น่ารักจัง
+take care=ดูแลตัวเองด้วย
+good morning=อรุณสวัสดิ์
+sweet dreams=ฝันดี
+happy birthday=สุขสันต์วันเกิด
+congratulations=ยินดีด้วย
+no problem=ไม่เป็นไร
+of course=แน่นอน
+maybe=อาจจะ
+i think so=คิดว่านะ
+see you tomorrow=เจอกันพรุ่งนี้
+i have to go=ต้องไปแล้ว
+don't worry=ไม่ต้องห่วง
+what do you mean=หมายความว่าไง
+#ในหนังและการ์ตูน
+run away=หนีไป
+it's too late=สายไปแล้ว
+i won't let you=ฉันไม่ยอมหรอก
+you can't stop me=หยุดฉันไม่ได้หรอก
+who are you=นายเป็นใคร
+this is impossible=เป็นไปไม่ได้
+i trusted you=ฉันเคยเชื่อใจนาย
+we meet again=เจอกันอีกแล้วนะ
+stay with me=อยู่กับฉันก่อน
+leave it to me=ปล่อยให้เป็นหน้าที่ฉัน
+i will protect you=ฉันจะปกป้องเธอเอง
+get out of here=ออกไปจากที่นี่
+not today=ไม่ใช่วันนี้
+show me your power=แสดงพลังออกมา
+the game is over=เกมจบแล้ว
+i'm not done yet=ฉันยังไม่จบ
+as you wish=ตามที่ต้องการ
+tell me the truth=บอกความจริงมา
+you're not alone=นายไม่ได้อยู่คนเดียว
+brace yourself=เตรียมตัวให้ดี
+kingdom=อาณาจักร
+warrior=นักรบ
+magic=เวทมนตร์
+dragon=มังกร
+ghost=ผี
+zombie=ซอมบี้
+treasure=สมบัติ
+prophecy=คำทำนาย
+mission=ปฏิบัติการ
+traitor=คนทรยศ
+#คำย่อ
+idk=ไม่รู้
+brb=เดี๋ยวมา
+gtg=ต้องไปละ
+g2g=ต้องไปละ
+ttyl=ไว้คุยกัน
+afk=ไม่อยู่แป๊บ
+imo=ในความคิดฉัน
+tbh=พูดตรงๆ
+ngl=ไม่โกหกนะ
+rn=ตอนนี้เลย
+ik=รู้แล้ว
+ikr=ใช่มะ
+idc=ไม่สน
+nvm=ช่างมันเถอะ
+ty=ขอบใจ
+tysm=ขอบคุณมากๆ
+thx=แต๊ง
+np=ไม่เป็นไรจ้า
+yw=ด้วยความยินดีจ้า
+wyd=ทำไรอยู่
+wya=อยู่ไหน
+hbu=แล้วนายล่ะ
+wbu=แล้วเธอล่ะ
+hru=สบายดีป่าว
+btw=ว่าแต่
+ofc=แน่อยู่แล้ว
+pls=นะๆ ขอหน่อย
+plz=พลีส
+u=นาย
+ur=ของนาย
+r u ok=โอเคป่าว
+bff=เพื่อนซี้
+fyi=บอกให้รู้ไว้
+irl=ในชีวิตจริง
+jk=ล้อเล่นน่า
+smh=เอือม
+istg=สาบานได้
+iykyk=คนรู้ก็รู้
+fomo=กลัวตกเทรนด์
+pov=มุมมองของ
+mb=โทษที ฉันผิดเอง
+gl=โชคดี
+hf=เล่นให้สนุก
+glhf=โชคดีเล่นให้สนุก
+ggwp=เกมดี เล่นเก่ง
+wdym=หมายความว่าไง
+ily=รักนะ
+imy=คิดถึงนะ
+gn=ฝันดีนะ
+gm=มอนิ่ง
+asap=ด่วนที่สุด
+dm=ทักแชทส่วนตัว
+lmk=บอกด้วยนะ
+atm=ตอนนี้
+#คำเรียกและคำพื้นฐาน
+you=นาย
+you=แก
+you=เธอ
+i=เรา
+i=ผม
+i=หนู
+friend=เพื่อนๆ
+brother=พี่ชาย
+sister=พี่สาว
+school=โรงเรียน
+home=บ้าน
+food=ข้าว
+water=น้ำ
+phone=โทรศัพท์
+sad=เศร้า
+happy=ดีใจ
+angry=โกรธ
+scared=กลัว
+tired=เหนื่อย
+fast=เร็ว
+slow=ช้า
+big=ใหญ่
+small=เล็ก
+new=ใหม่
+old=เก่า
+hot=ร้อน
+cold=หนาว
+red=สีแดง
+blue=สีน้ำเงิน
+green=สีเขียว
+black=สีดำ
+white=สีขาว
+one=หนึ่ง
+two=สอง
+three=สาม
+with=กับ
+and=และ
+but=แต่
+or=หรือ
+because=เพราะ
+#ปะทะคารมในเกม
+you teamers=ไอพวกทีมเมอร์
+what are you without your team=ถ้าแกไม่มีทีมจะเป็นไรได้
+stop teaming=เลิกรุมได้แล้ว
+fight me 1v1=มาตัวๆ ดิ
+you can't fight alone=สู้เดี่ยวไม่เป็นเหรอ
+3 vs 1 and you still struggle=รุมสามยังเอาไม่ลง
+so brave with your friends=มีเพื่อนแล้วกล้าเชียวนะ
+you only win when you jump people=ชนะได้แค่ตอนรุม
+teaming is all you got=มีดีแค่เรียกพวก
+stop running=อย่าหนีดิ
+why are you running=หนีทำไม
+come fight me=เข้ามาดิ
+is that your best=เก่งได้แค่นี้เหรอ
+skill issue=ฝีมือไม่ถึง
+you got destroyed=โดนยับเลยนะ
+back to the lobby=กลับล็อบบี้ไป
+stop spawn killing=เลิกดักจุดเกิดได้แล้ว
+tryhard much=จริงจังไปไหม
+you need your friends to win=ไม่มีเพื่อนก็ชนะไม่ได้
+rematch=ขอแก้มือ
+i let you win=ออมให้หรอกนะ
+#ขอของคืน PvP
+give me my stuff back=ฉันขอของคืน
+can i have my items back=ขอของคืนได้ไหม
+please give it back=คืนหน่อยนะ
+that was my item=นั่นของฉันนะ
+i dropped my items=ของฉันตก
+don't take my stuff=อย่าเก็บของฉันไป
+i died by accident=ตายเพราะพลาดเอง
+don't kill me=อย่าฆ่าฉัน
+i come in peace=มาดีนะ ไม่สู้
+truce=สงบศึก
+keep the rest=ที่เหลือเอาไปเลย
+just one item=ขอชิ้นเดียว
+i will pay you back=เดี๋ยวตอบแทนให้
+thanks for returning it=ขอบคุณที่คืนให้
+you stole my loot=ขโมยของฉันไป
+i worked hard for that=ฟาร์มมานานเลยนะ
+drop it here=วางไว้ตรงนี้
+my inventory is full=กระเป๋าเต็ม
+#ซื้อขายธุรกิจ
+i sell this=ฉันขายสิ่งนี้
+i want to buy this=ฉันอยากซื้อสิ่งนี้
+how much is this=อันนี้ราคาเท่าไหร่
+what do you offer=ให้เท่าไหร่
+too expensive=แพงไป
+can you lower the price=ลดหน่อยได้ไหม
+final price=ราคาสุดท้าย
+deal=ตกลง
+no deal=ไม่ตกลง
+are you interested=สนใจไหม
+i am interested=สนใจ
+do you want to trade=แลกกันไหม
+what do you want for it=อยากได้อะไรแลก
+add more=เพิ่มอีกหน่อย
+fair trade=แลกแบบยุติธรรม
+overpriced=ราคาเกินจริง
+sold out=ขายหมดแล้ว
+still available=ยังมีของอยู่
+you go first=นายให้ก่อน
+i don't trust you=ไม่ไว้ใจอะ
+thank you for buying=ขอบคุณที่อุดหนุน
+i have many items=มีของหลายอย่าง
+looking for buyers=หาคนซื้ออยู่
+looking to buy=รับซื้อ
+#สัตว์
+dog=หมา
+cat=แมว
+bird=นก
+fish=ปลา
+horse=ม้า
+cow=วัว
+pig=หมู
+chicken=ไก่
+duck=เป็ด
+elephant=ช้าง
+tiger=เสือ
+lion=สิงโต
+bear=หมี
+monkey=ลิง
+snake=งู
+frog=กบ
+turtle=เต่า
+rabbit=กระต่าย
+mouse=หนูตัวเล็ก
+shark=ฉลาม
+whale=วาฬ
+dolphin=โลมา
+crocodile=จระเข้
+buffalo=ควาย
+goat animal=แพะ
+sheep=แกะ
+deer=กวาง
+wolf=หมาป่า
+fox=จิ้งจอก
+panda=แพนด้า
+giraffe=ยีราฟ
+zebra=ม้าลาย
+penguin=เพนกวิน
+owl=นกฮูก
+eagle=นกอินทรี
+parrot=นกแก้ว
+bat=ค้างคาว
+bee=ผึ้ง
+ant=มด
+butterfly=ผีเสื้อ
+spider=แมงมุม
+mosquito=ยุง
+crab=ปู
+shrimp=กุ้ง
+squid=ปลาหมึก
+octopus=หมึกยักษ์
+gecko=จิ้งจก
+pet=สัตว์เลี้ยง
+#อาหารและเครื่องดื่ม
+rice=ข้าวสวย
+noodles=ก๋วยเตี๋ยว
+bread=ขนมปัง
+egg=ไข่
+meat=เนื้อ
+pork=เนื้อหมู
+beef=เนื้อวัว
+soup=ซุป
+salad=สลัด
+fried rice=ข้าวผัด
+papaya salad=ส้มตำ
+sticky rice=ข้าวเหนียว
+grilled chicken=ไก่ย่าง
+pizza=พิซซ่า
+burger=เบอร์เกอร์
+french fries=เฟรนช์ฟราย
+sausage=ไส้กรอก
+cake=เค้ก
+cookie=คุกกี้
+candy=ลูกอม
+chocolate=ช็อกโกแลต
+ice cream=ไอติม
+snack=ขนม
+fruit=ผลไม้
+banana=กล้วย
+apple=แอปเปิล
+mango=มะม่วง
+orange=ส้ม
+watermelon=แตงโม
+pineapple=สับปะรด
+coconut=มะพร้าว
+durian=ทุเรียน
+grape=องุ่น
+strawberry=สตรอว์เบอร์รี
+vegetable=ผัก
+chili=พริก
+salt=เกลือ
+sugar=น้ำตาล
+milk=นม
+coffee=กาแฟ
+tea=ชา
+juice=น้ำผลไม้
+soda=น้ำอัดลม
+milk tea=ชานม
+bubble tea=ชาไข่มุก
+ice=น้ำแข็ง
+spicy=เผ็ด
+sweet=หวาน
+sour=เปรี้ยว
+salty taste=เค็ม
+bitter=ขม
+delicious=อร่อย
+not tasty=ไม่อร่อย
+i'm full=อิ่มแล้ว
+i'm thirsty=หิวน้ำ
+let's eat=กินกันเถอะ
+breakfast=อาหารเช้า
+lunch=ข้าวเที่ยง
+dinner=ข้าวเย็น
+#ครอบครัวและคน
+father=พ่อ
+mother=แม่
+parents=พ่อแม่
+child=เด็ก
+son=ลูกชาย
+daughter=ลูกสาว
+grandfather=ปู่
+grandmother=ย่า
+uncle=ลุง
+aunt=ป้า
+cousin=ลูกพี่ลูกน้อง
+family=ครอบครัว
+baby=ทารก
+boy=เด็กผู้ชาย
+girl=เด็กผู้หญิง
+man=ผู้ชาย
+woman=ผู้หญิง
+people=ผู้คน
+everyone=ทุกคน
+nobody=ไม่มีใคร
+someone=ใครบางคน
+teacher=ครู
+student=นักเรียน
+doctor=หมอ
+nurse=พยาบาล
+police=ตำรวจ
+soldier=ทหาร
+thief=ขโมย
+chef=เชฟ
+driver=คนขับรถ
+farmer=ชาวนา
+singer=นักร้อง
+actor=นักแสดง
+streamer=สตรีมเมอร์
+youtuber=ยูทูบเบอร์
+gamer=เกมเมอร์
+boss at work=เจ้านาย
+neighbor=เพื่อนบ้าน
+stranger=คนแปลกหน้า
+best friend=เพื่อนสนิท
+classmate=เพื่อนร่วมชั้น
+#โรงเรียน
+classroom=ห้องเรียน
+homework=การบ้าน
+exam=ข้อสอบ
+test=การทดสอบ
+score=คะแนน
+grade=เกรด
+book=หนังสือ
+notebook=สมุด
+pen=ปากกา
+pencil=ดินสอ
+eraser=ยางลบ
+ruler=ไม้บรรทัด
+bag=กระเป๋า
+uniform=ชุดนักเรียน
+library=ห้องสมุด
+canteen=โรงอาหาร
+break time=พักเบรก
+math=คณิตศาสตร์
+science=วิทยาศาสตร์
+english=ภาษาอังกฤษ
+thai=ภาษาไทย
+history=ประวัติศาสตร์
+art=ศิลปะ
+music=ดนตรี
+sports=กีฬา
+study=เรียน
+read=อ่าน
+write=เขียน
+draw a picture=วาดรูป
+holiday=วันหยุด
+school is over=เลิกเรียนแล้ว
+i'm late=มาสาย
+pass the exam=สอบผ่าน
+fail the exam=สอบตก
+have you done your homework=ทำการบ้านยัง
+#บ้านและสิ่งของ
+house=ตัวบ้าน
+room=ห้อง
+bedroom=ห้องนอน
+bathroom=ห้องน้ำ
+kitchen=ห้องครัว
+door=ประตู
+window=หน้าต่าง
+bed=เตียง
+pillow=หมอน
+blanket=ผ้าห่ม
+table=โต๊ะ
+chair=เก้าอี้
+sofa=โซฟา
+television=ทีวี
+fan=พัดลม
+air conditioner=แอร์
+fridge=ตู้เย็น
+lamp=โคมไฟ
+mirror=กระจก
+clock=นาฬิกา
+key=กุญแจ
+box=กล่อง
+bottle=ขวด
+glass=แก้ว
+plate=จาน
+spoon=ช้อน
+fork=ส้อม
+knife=มีด
+umbrella=ร่ม
+shoes=รองเท้า
+shirt=เสื้อ
+pants=กางเกง
+hat=หมวก
+glasses=แว่นตา
+watch=นาฬิกาข้อมือ
+towel=ผ้าเช็ดตัว
+soap=สบู่
+toothbrush=แปรงสีฟัน
+take a shower=อาบน้ำ
+brush teeth=แปรงฟัน
+wake up=ตื่นนอน
+go to bed=เข้านอน
+#สถานที่และการเดินทาง
+market=ตลาด
+shop=ร้านค้า
+mall=ห้าง
+restaurant=ร้านอาหาร
+hospital=โรงพยาบาล
+temple=วัด
+park=สวนสาธารณะ
+beach=ชายหาด
+sea=ทะเล
+mountain=ภูเขา
+river=แม่น้ำ
+forest=ป่า
+island=เกาะ
+city=เมือง
+village=หมู่บ้าน
+country=ประเทศ
+thailand=ประเทศไทย
+airport=สนามบิน
+station=สถานี
+police station=สถานีตำรวจ
+bank=ธนาคาร
+hotel=โรงแรม
+cinema=โรงหนัง
+road=ถนน
+bridge=สะพาน
+car=รถยนต์
+motorcycle=มอเตอร์ไซค์
+bicycle=จักรยาน
+bus=รถเมล์
+train=รถไฟ
+airplane=เครื่องบิน
+boat=เรือ
+helicopter=เฮลิคอปเตอร์
+left=ซ้าย
+right=ขวา
+straight=ตรงไป
+up=ขึ้น
+down=ลง
+inside=ข้างใน
+outside=ข้างนอก
+near=ใกล้
+far=ไกล
+north=ทิศเหนือ
+south=ทิศใต้
+east=ทิศตะวันออก
+west=ทิศตะวันตก
+#เวลาและอากาศ
+morning=ตอนเช้า
+noon=เที่ยง
+afternoon=ตอนบ่าย
+evening=ตอนเย็น
+night=กลางคืน
+day=วัน
+week=สัปดาห์
+month=เดือน
+year=ปี
+hour=ชั่วโมง
+minute=นาที
+second=วินาที
+monday=วันจันทร์
+tuesday=วันอังคาร
+wednesday=วันพุธ
+thursday=วันพฤหัส
+friday=วันศุกร์
+saturday=วันเสาร์
+sunday=วันอาทิตย์
+weekend=สุดสัปดาห์
+new year=ปีใหม่
+always=เสมอ
+never=ไม่เคย
+sometimes=บางครั้ง
+often=บ่อย
+soon=เร็วๆ นี้
+before=ก่อน
+after=หลังจาก
+sun=ดวงอาทิตย์
+moon=ดวงจันทร์
+star=ดวงดาว
+sky=ท้องฟ้า
+cloud=เมฆ
+rain=ฝน
+storm=พายุ
+wind=ลม
+snow=หิมะ
+rainbow=สายรุ้ง
+fire=ไฟ
+earth=โลก
+it's raining=ฝนตก
+it's so hot=ร้อนมาก
+#ร่างกายและสุขภาพ
+head=หัว
+hair=ผม ขน
+face=ใบหน้า
+eye=ตา
+ear=หู
+nose=จมูก
+mouth=ปาก
+tooth=ฟัน
+tongue=ลิ้น
+neck=คอ
+shoulder=ไหล่
+arm=แขน
+hand=มือ
+finger=นิ้ว
+leg=ขา
+knee=เข่า
+foot=เท้า
+stomach=ท้อง
+back=หลัง
+heart=หัวใจ
+blood=เลือด
+sick=ป่วย
+fever=เป็นไข้
+headache=ปวดหัว
+stomachache=ปวดท้อง
+it hurts=เจ็บ
+medicine=ยา
+exercise=ออกกำลังกาย
+rest=พักผ่อน
+get well soon=หายไวๆ นะ
+#กริยา
+walk=เดิน
+jump=กระโดด
+swim=ว่ายน้ำ
+fly=บิน
+sit=นั่ง
+stand=ยืน
+open=เปิด
+close=ปิด
+push=ผลัก
+pull=ดึง
+throw=ขว้าง
+catch=จับ
+kick=เตะ
+give=ให้
+take=เอาไป
+send=ส่ง
+receive=ได้รับ
+find=หา
+lose something=ทำของหาย
+look=มอง
+see=เห็น
+listen=ฟัง
+hear=ได้ยิน
+speak=พูด
+tell=บอก
+ask=ถาม
+answer=ตอบ
+think=คิด
+know=รู้
+remember=จำได้
+forget=ลืม
+learn=เรียนรู้
+teach=สอน
+make=ทำ
+build=สร้าง
+break=พัง
+fix=ซ่อม
+start=เริ่ม
+stop=หยุด
+finish=เสร็จ
+choose=เลือก
+change=เปลี่ยน
+follow=ติดตาม
+lead=นำทาง
+meet=เจอ
+call=โทรหา
+chat=แชท
+laugh=หัวเราะ
+cry=ร้องไห้
+smile=ยิ้ม
+sing=ร้องเพลง
+dance=เต้น
+cook=ทำอาหาร
+drink=ดื่ม
+drive=ขับรถ
+climb=ปีน
+fall=ตก
+share=แบ่งปัน
+borrow=ขอยืม
+lend=ให้ยืม
+collect=สะสม
+upgrade=อัปเกรด
+craft=คราฟต์
+mine=ขุด
+farm=ฟาร์ม
+spawn=เกิด
+login=ล็อกอิน
+logout=ออกจากระบบ
+#ความรู้สึกและลักษณะ
+excited=ตื่นเต้น
+nervous=ประหม่า
+surprised=ตกใจ
+worried=กังวล
+lonely=เหงา
+proud=ภูมิใจ
+shy=เขิน
+jealous=อิจฉา
+annoyed=รำคาญ
+relaxed=ผ่อนคลาย
+brave=กล้าหาญ
+kind=ใจดี
+mean=ใจร้าย
+smart=ฉลาด
+stupid game=เกมบ้าอะไรเนี่ย
+funny=ตลก
+serious=จริงจัง
+quiet=เงียบ
+loud=เสียงดัง
+beautiful=สวย
+handsome=หล่อ
+ugly=ขี้เหร่
+strong=แข็งแรง
+tall=สูง
+short=เตี้ย
+fat=อ้วน
+thin=ผอม
+rich=รวย
+poor=จน
+easy=ง่าย
+hard=ยาก
+cheap=ถูก
+expensive=แพง
+clean=สะอาด
+dirty=สกปรก
+full=เต็ม
+empty=ว่างเปล่า
+right answer=ถูกต้อง
+wrong=ผิด
+important=สำคัญ
+dangerous=อันตราย
+safe=ปลอดภัย
+weird=แปลกๆ
+boring=น่าเบื่อ
+interesting=น่าสนใจ
+#เทคโนโลยี
+computer=คอมพิวเตอร์
+tablet=แท็บเล็ต
+internet=อินเทอร์เน็ต
+wifi=ไวไฟ
+battery=แบตเตอรี่
+charger=ที่ชาร์จ
+low battery=แบตจะหมด
+screen=หน้าจอ
+keyboard=คีย์บอร์ด
+headphones=หูฟัง
+microphone=ไมค์
+camera=กล้อง
+video=วิดีโอ
+photo=รูปถ่าย
+message=ข้อความ
+password=รหัสผ่าน
+account=บัญชี
+username=ชื่อผู้ใช้
+update=อัปเดต
+download=ดาวน์โหลด
+server=เซิร์ฟเวอร์
+bug=บั๊ก
+hack=แฮก
+report=รีพอร์ต
+ban=แบน
+my internet is slow=เน็ตช้า
+the game crashed=เกมเด้ง
+turn on your mic=เปิดไมค์หน่อย
+don't share your password=อย่าบอกรหัสใคร
+#เกมเพิ่มเติม
+map=แผนที่
+base=ฐาน
+tower=หอคอย
+key item=ของสำคัญ
+chest=หีบสมบัติ
+coin=เหรียญ
+gem=อัญมณี
+reward=รางวัล
+daily reward=รางวัลรายวัน
+event=อีเวนต์
+skin=สกิน
+rank=แรงค์
+ranked match=แข่งแรงค์
+lobby=ล็อบบี้
+round=รอบ
+match=แมตช์
+kill=ฆ่า
+death=ตาย
+assist=ช่วยฆ่า
+combo=คอมโบ
+skill=สกิล
+cooldown=คูลดาวน์
+mana=มานา
+critical hit=คริติคอล
+sniper=สไนเปอร์
+bow=ธนู
+arrow=ลูกธนู
+bomb=ระเบิด
+potion=ยาเพิ่มพลัง
+go left=ไปทางซ้าย
+go right=ไปทางขวา
+they're coming=มันมาแล้ว
+i'm low=เลือดจะหมด
+need backup=ขอกำลังเสริม
+stay together=อย่าแยกกัน
+split up=แยกกันไป
+my turn=ตาฉัน
+your turn=ตานาย
+share the loot=แบ่งของกัน
+#ประโยคใช้บ่อย
+excuse me=ขอโทษนะ
+can you repeat that=พูดใหม่ได้ไหม
+i'm not sure=ไม่แน่ใจ
+that's right=ใช่เลย
+i agree=เห็นด้วย
+i disagree=ไม่เห็นด้วย
+it doesn't matter=ไม่สำคัญหรอก
+let me think=ขอคิดก่อน
+give me a second=ขอแป๊บนึง
+are you sure=แน่ใจเหรอ
+what time is it=กี่โมงแล้ว
+i'm on the way=กำลังเดินทาง
+i forgot=ลืมไปเลย
+you're right=นายพูดถูก
+that's enough=พอแล้ว
+good job=ทำดีมาก
+keep going=สู้ต่อไป
+you can do it=นายทำได้
+don't cry=อย่าร้องนะ
+cheer up=ร่าเริงหน่อย
+how was your day=วันนี้เป็นไงบ้าง
+i had fun=สนุกมาก
+what do you like=ชอบอะไร
+do you have time=มีเวลาไหม
+see you later=ไว้เจอกัน
+#ช่วยและถาม
+help=ช่วย
+help me=ช่วยฉันหน่อย
+help with what=ช่วยอะไร
+what can i help with=ให้ช่วยอะไร
+what can you do=ช่วยอะไรได้บ้าง
+i can help=เดี๋ยวช่วย
+i can't help=ช่วยไม่ได้
+do you need help=ให้ช่วยไหม
+thanks for helping=ขอบคุณที่ช่วย
+help each other=ช่วยกัน
+anything=อะไรก็ได้
+something=บางอย่าง
+nothing=ไม่มีอะไร
+everything=ทุกอย่าง
+which one=อันไหน
+what else=อะไรอีก
+what for=เอาไปทำอะไร
+#ตำแหน่ง
+on top=บน
+above=ข้างบน
+below=ข้างล่าง
+under=ใต้
+in front=ข้างหน้า
+behind=ข้างหลัง
+beside=ข้างๆ
+middle=ตรงกลาง
+corner=ตรงมุม
+upstairs=ชั้นบน
+downstairs=ชั้นล่าง
+over there=ตรงโน้น
+it's here=มันอยู่ตรงนี้
+it's there=มันอยู่ตรงนั้น
+i'm here=ฉันอยู่ตรงนี้
+it's above=มันอยู่ข้างบน
+it's below=มันอยู่ข้างล่าง
+look up=มองข้างบน
+look down=มองข้างล่าง
+look behind you=หันไปข้างหลัง
+come up here=ขึ้นมานี่
+go down there=ลงไปตรงนั้น
+stay here=อยู่ตรงนี้
+stay there=อยู่ตรงนั้น
+next to the door=ข้างประตู
+on the roof=บนหลังคา
+in the house=ในบ้าน
+on the left=อยู่ทางซ้าย
+on the right=อยู่ทางขวา
+in=ใน
+#เควสและฟาร์ม
+let's do the quest=ไปเควสนะ
+let's do the quest=ไปทำเควสกัน
+let's farm money=ไปฟามตังนะ
+let's farm money=ไปฟาร์มเงินกัน
+farm money=ฟามตัง
+quest=เควส
+farm=ฟาม
+money=ตัง
+let's level up=ไปเก็บเวลกัน
+let's fight the boss=ไปตีบอสกัน
+let's kill monsters=ไปตีมอนกัน
+accept the quest=รับเควส
+turn in the quest=ส่งเควส
+quest done=เควสเสร็จแล้ว
+where is the quest=เควสอยู่ไหน
+which quest=เควสไหน
+farm wood=ฟาร์มไม้
+go mining=ไปขุดแร่
+go fishing=ไปตกปลา
+share the money=แบ่งตังกัน
+i have no money=ไม่มีตัง
+lend me money=ขอยืมตังหน่อย
+daily quest=เควสรายวัน
+party up=ตั้งปาร์ตี้กัน
+invite me to the party=เชิญเข้าปาร์ตี้หน่อย
+carry me=แบกหน่อย
+teach me to play=สอนเล่นหน่อย
+my level is low=เวลยังน้อย
+what level are you=เวลเท่าไหร่แล้ว
+drop rate=อัตราดรอป
+i got a rare drop=ดรอปของแรร์
+#คลังคำเพิ่มเติม
+loser=ขี้แพ้
+crybaby=ขี้แย
+coward=ขี้ขลาด
+liar=ขี้โกหก
+show-off=ขี้อวด
+forgetful=ขี้ลืม
+lazy=ขี้เกียจ
+stingy=ขี้งก
+jealous type=ขี้อิจฉา
+sulky=ขี้งอน
+complainer=ขี้บ่น
+scaredy-cat=ขี้กลัว
+sleepyhead=ขี้เซา
+playful=ขี้เล่น
+shy person=ขี้อาย
+cheat=ขี้โกง
+talkative=พูดมาก
+greedy=โลภ
+selfish=เห็นแก่ตัว
+stubborn=ดื้อ
+naughty=ซน
+rude=หยาบคาย
+polite=สุภาพ
+honest=ซื่อสัตย์
+generous=ใจกว้าง
+patient person=ใจเย็น
+hot-headed=ใจร้อน
+gentle=อ่อนโยน
+confident=มั่นใจ
+hardworking=ขยัน
+clever=หัวไว
+silly=ติงต๊อง
+cool=เท่
+annoying=น่ารำคาญ
+lovely=น่ารัก
+scary=น่ากลัว
+pitiful=น่าสงสาร
+amazing thing=น่าทึ่ง
+suspicious=น่าสงสัย
+embarrassing=น่าอาย
+winner=ผู้ชนะ
+champion=แชมป์
+beginner=ผู้เริ่มต้น
+expert=ผู้เชี่ยวชาญ
+opponent=คู่ต่อสู้
+partner=คู่หู
+member=สมาชิก
+owner=เจ้าของ
+guest=แขก
+customer=ลูกค้า
+seller=คนขาย
+buyer=คนซื้อ
+helper=ผู้ช่วย
+guard=ยาม
+king=ราชา
+queen=ราชินี
+prince=เจ้าชาย
+princess=เจ้าหญิง
+knight=อัศวิน
+wizard=พ่อมด
+witch=แม่มด
+pirate=โจรสลัด
+ninja=นินจา
+samurai=ซามูไร
+hunter=นักล่า
+archer=นักธนู
+assassin=นักฆ่า
+healer=คนฮีล
+tank=แทงค์
+giant=ยักษ์
+angel=นางฟ้า
+demon=ปีศาจ
+robot=หุ่นยนต์
+alien=มนุษย์ต่างดาว
+vampire=แวมไพร์
+mermaid=เงือก
+fairy=ภูต
+skeleton=โครงกระดูก
+slime=สไลม์
+castle=ปราสาท
+dungeon=ดันเจี้ยน
+cave=ถ้ำ
+desert=ทะเลทราย
+volcano=ภูเขาไฟ
+waterfall=น้ำตก
+lake=ทะเลสาบ
+pond=สระน้ำ
+field=ทุ่งนา
+garden=สวน
+jungle=ป่าดิบ
+swamp=หนองน้ำ
+valley=หุบเขา
+hill=เนินเขา
+cliff=หน้าผา
+tunnel=อุโมงค์
+harbor=ท่าเรือ
+prison=คุก
+tree=ต้นไม้
+flower=ดอกไม้
+leaf=ใบไม้
+grass=หญ้า
+root=รากไม้
+branch=กิ่งไม้
+bamboo=ไม้ไผ่
+rose=กุหลาบ
+mushroom=เห็ด
+cactus=กระบองเพชร
+sand=ทราย
+soil=ดิน
+rock=ก้อนหิน
+smoke=ควัน
+steam=ไอน้ำ
+shadow=เงา
+light=แสง
+darkness=ความมืด
+thunder=ฟ้าร้อง
+lightning=ฟ้าผ่า
+fog=หมอก
+flood=น้ำท่วม
+earthquake=แผ่นดินไหว
+summer=ฤดูร้อน
+rainy season=ฤดูฝน
+winter=ฤดูหนาว
+copper=ทองแดง
+silver=เงินแท่ง
+crystal=คริสตัล
+pearl=ไข่มุก
+ruby=ทับทิม
+emerald=มรกต
+leather=หนังสัตว์
+cloth=ผ้า
+paper=กระดาษ
+plastic=พลาสติก
+metal=โลหะ
+glass material=กระจกใส
+rubber=ยาง
+brick=อิฐ
+cement=ปูน
+nail=ตะปู
+screw=น็อต
+saw=เลื่อย
+shovel=พลั่ว
+bucket=ถัง
+ladder=บันได
+chain=โซ่
+net=ตาข่าย
+hook=ตะขอ
+needle=เข็ม
+thread=ด้าย
+scissors=กรรไกร
+glue=กาว
+tape=เทป
+candle=เทียน
+lighter=ไฟแช็ก
+flashlight=ไฟฉาย
+compass=เข็มทิศ
+tent=เต็นท์
+flag=ธง
+bell=กระดิ่ง
+drum=กลอง
+guitar=กีตาร์
+piano=เปียโน
+flute=ขลุ่ย
+ball=ลูกบอล
+doll=ตุ๊กตา
+toy=ของเล่น
+kite=ว่าว
+balloon=ลูกโป่ง
+card=การ์ด
+dice=ลูกเต๋า
+puzzle=จิ๊กซอว์
+gift=ของขวัญ
+letter=จดหมาย
+newspaper=หนังสือพิมพ์
+calendar=ปฏิทิน
+wallet=กระเป๋าตังค์
+necklace=สร้อยคอ
+bracelet=กำไล
+earring=ต่างหู
+crown=มงกุฎ
+belt=เข็มขัด
+gloves=ถุงมือ
+socks=ถุงเท้า
+boots=รองเท้าบูท
+sandals=รองเท้าแตะ
+jacket=แจ็กเก็ต
+dress=ชุดเดรส
+skirt=กระโปรง
+scarf=ผ้าพันคอ
+mask=หน้ากาก
+pajamas=ชุดนอน
+swimsuit=ชุดว่ายน้ำ
+carrot=แครอท
+potato=มันฝรั่ง
+tomato=มะเขือเทศ
+cucumber=แตงกวา
+onion=หัวหอม
+garlic=กระเทียม
+corn=ข้าวโพด
+pumpkin=ฟักทอง
+cabbage=กะหล่ำ
+eggplant=มะเขือยาว
+lime=มะนาว
+lychee=ลิ้นจี่
+longan=ลำไย
+rambutan=เงาะ
+mangosteen=มังคุด
+guava=ฝรั่งผลไม้
+papaya=มะละกอ
+melon=เมลอน
+peach=พีช
+cherry=เชอร์รี
+butter=เนย
+cheese=ชีส
+honey=น้ำผึ้ง
+sauce=ซอส
+fish sauce=น้ำปลา
+vinegar=น้ำส้มสายชู
+pepper=พริกไทย
+oil=น้ำมัน
+flour=แป้ง
+yogurt=โยเกิร์ต
+porridge=โจ๊ก
+dumpling=เกี๊ยว
+curry=แกง
+omelet=ไข่เจียว
+fried egg=ไข่ดาว
+meatball=ลูกชิ้น
+steak=สเต๊ก
+sushi=ซูชิ
+pancake=แพนเค้ก
+donut=โดนัท
+popcorn=ป๊อปคอร์น
+jelly=เยลลี่
+pudding=พุดดิ้ง
+cocoa=โกโก้
+lemonade=น้ำมะนาว
+smoothie=น้ำปั่น
+kitten=ลูกแมว
+puppy=ลูกหมา
+hamster=แฮมสเตอร์
+squirrel=กระรอก
+hedgehog=เม่นแคระ
+camel=อูฐ
+donkey=ลา
+gorilla=กอริลลา
+leopard=เสือดาว
+cheetah=ชีตาห์
+hippo=ฮิปโป
+rhino=แรด
+koala=โคอาลา
+kangaroo=จิงโจ้
+otter=นาก
+seal=แมวน้ำ
+jellyfish=แมงกะพรุน
+starfish=ปลาดาว
+snail=หอยทาก
+worm=หนอน
+ladybug=เต่าทอง
+dragonfly=แมลงปอ
+cockroach=แมลงสาบ
+scorpion=แมงป่อง
+lizard=กิ้งก่า
+swan=หงส์
+peacock=นกยูง
+pigeon=นกพิราบ
+crow=อีกา
+goose=ห่าน
+rooster=ไก่ตัวผู้
+hopeful=มีความหวัง
+disappointed=ผิดหวัง
+upset=เสียใจ
+moved=ซึ้ง
+refreshed=สดชื่น
+dizzy=เวียนหัว
+thirsty=กระหาย
+full up=อิ่ม
+exhausted=หมดแรง
+calm=สงบ
+curious=อยากรู้
+satisfied=พอใจ
+hurt=เจ็บใจ
+guilty=รู้สึกผิด
+heartbroken=อกหัก
+in love=อินเลิฟ
+fed up=เบื่อหน่าย
+panic=ตื่นตูม
+stressed=เครียด
+motivated=มีไฟ
+whisper=กระซิบ
+shout=ตะโกน
+stare=จ้อง
+wink=ขยิบตา
+hug=กอด
+hold hands=จับมือ
+wave=โบกมือ
+bow down=โค้งคำนับ
+clap=ปรบมือ
+point=ชี้
+nod=พยักหน้า
+shake head=ส่ายหัว
+crawl=คลาน
+slide=สไลด์
+dodge=หลบ
+block=บล็อก
+aim=เล็ง
+shoot=ยิง
+punch=ต่อย
+bite=กัด
+scratch=ข่วน
+chase=ไล่
+escape=หนีรอด
+rescue=ช่วยชีวิต
+protect=ปกป้อง
+destroy=ทำลาย
+create=สร้างสรรค์
+search=ค้นหา
+hide something=ซ่อนของ
+steal=ขโมยของ
+return=คืน
+pay=จ่าย
+save money=เก็บเงิน
+spend=ใช้เงิน
+count=นับ
+measure=วัด
+wash=ล้าง
+sweep=กวาด
+wipe=เช็ด
+cut=ตัด
+mix=ผสม
+boil=ต้ม
+fry=ทอด
+grill=ย่าง
+bake=อบ
+pour=เท
+taste=ชิม
+smell=ดม
+touch=สัมผัส
+wait in line=ต่อแถว
+apologize=ขอโทษด้วยใจ
+promise=สัญญา
+forgive=ให้อภัย
+argue=เถียง
+joke=เล่นมุก
+tease=แกล้ง
+praise=ชม
+scold=ดุ
+complain=บ่น
+explain=อธิบาย
+practice=ฝึกซ้อม
+compete=แข่งขัน
+surrender=ยอมแพ้
+cheer=เชียร์
+vote=โหวต
+join=เข้าร่วม
+leave=ออกไป
+kick out=เตะออก
+mute=ปิดเสียง
+unmute=เปิดเสียง
+screenshot=แคปจอ
+record=อัดคลิป
+stream=ไลฟ์สด
+subscribe=กดติดตาม
+like button=กดไลก์
+comment=คอมเมนต์
+post=โพสต์
+scroll=ไถจอ
+tap=แตะ
+click=คลิก
+copy=คัดลอก
+paste=วาง
+delete=ลบ
+save=บันทึก
+load=โหลด
+restart=รีสตาร์ท
+settings=ตั้งค่า
+volume=ระดับเสียง
+graphics=ภาพกราฟิก
+ping=ปิง
+disconnect=หลุด
+reconnect=เข้าใหม่
+loading=กำลังโหลด
+error=เออเร่อ
+script=สคริปต์
+menu=เมนู
+button=ปุ่ม
+level=เลเวล
+experience=ค่าประสบการณ์
+points=แต้ม
+bonus=โบนัส
+lucky draw=สุ่มรางวัล
+shop item=ของในร้าน
+bundle=แพ็กเกจ
+discount=ส่วนลด
+price=ราคา
+value=มูลค่า
+profit=กำไร
+loss=ขาดทุน
+debt=หนี้
+change money=เงินทอน
+receipt=ใบเสร็จ
+zero=ศูนย์
+four=สี่
+five=ห้า
+six=หก
+seven=เจ็ด
+eight=แปด
+nine=เก้า
+ten=สิบ
+hundred=ร้อย
+thousand=พัน
+million=ล้าน
+half=ครึ่ง
+all=ทั้งหมด
+some=บ้าง
+many=เยอะ
+few=น้อย
+first=อันดับแรก
+last=สุดท้าย
+next=ถัดไป
+another=อีกอัน
+same=เหมือนกัน
+different=ต่างกัน
+yellow=สีเหลือง
+pink=สีชมพู
+purple=สีม่วง
+brown=สีน้ำตาล
+gray=สีเทา
+orange color=สีส้ม
+circle=วงกลม
+square=สี่เหลี่ยม
+triangle=สามเหลี่ยม
+sore loser=ขี้แพ้ชวนตี
+quitter=คนชอบหนีเกม
+backstabber=คนหักหลัง
+kill stealer=คนแย่งคิล
+camper=คนชอบดักซุ่ม
+spammer=คนชอบสแปม
+scammer=คนหลอกลวง
+troll=ตัวป่วน
+bully=คนชอบแกล้ง
+show stealer=ตัวเด่น
+night owl=นกฮูกราตรี
+foodie=สายกิน
+introvert=คนชอบเก็บตัว
+extrovert=คนชอบเข้าสังคม
+idol=ไอดอล
+rival=คู่แข่ง
+legend=ตำนาน
+rookie star=ดาวรุ่ง
+veteran=รุ่นเก๋า
+senior=รุ่นพี่
+junior=รุ่นน้อง
+boyfriend=แฟนหนุ่ม
+girlfriend=แฟนสาว
+husband=สามี
+wife=ภรรยา
+older brother=พี่ชายคนโต
+younger sibling=น้อง
+twin=ฝาแฝด
+adult=ผู้ใหญ่
+teenager=วัยรุ่น
+elder=คนแก่
+pilot=นักบิน
+firefighter=นักดับเพลิง
+engineer=วิศวกร
+programmer=โปรแกรมเมอร์
+artist=ศิลปิน
+writer=นักเขียน
+athlete=นักกีฬา
+judge=กรรมการตัดสิน
+mayor=นายกเทศมนตรี
+president=ประธานาธิบดี
+lawyer=ทนาย
+sailor=กะลาสี
+fisherman=ชาวประมง
+miner=คนงานเหมือง
+blacksmith=ช่างตีเหล็ก
+merchant=พ่อค้า
+tailor=ช่างตัดเสื้อ
+barber=ช่างตัดผม
+waiter=พนักงานเสิร์ฟ
+cashier=แคชเชียร์
+delivery rider=ไรเดอร์
+security guard=รปภ
+museum=พิพิธภัณฑ์
+zoo=สวนสัตว์
+aquarium=อควาเรียม
+stadium=สนามกีฬา
+playground=สนามเด็กเล่น
+swimming pool=สระว่ายน้ำ
+bookstore=ร้านหนังสือ
+pharmacy=ร้านขายยา
+bakery=ร้านเบเกอรี่
+cafe=คาเฟ่
+gas station=ปั๊มน้ำมัน
+parking lot=ลานจอดรถ
+elevator=ลิฟต์
+stairs=บันไดบ้าน
+balcony=ระเบียง
+roof=หลังคา
+wall=กำแพง
+floor=พื้น
+ceiling=เพดาน
+fence=รั้ว
+gate=ประตูรั้ว
+yard=ลานบ้าน
+#รอและศัพท์เกมเพิ่ม
+waiting=รออยู่
+i'm waiting=ฉันรออยู่
+i'm waiting for you=ฉันรอนายอยู่
+who are you waiting for=รอใครอยู่
+still waiting=ยังรออยู่
+i've been waiting so long=รอนานแล้วนะ
+i'll wait here=ฉันจะรอตรงนี้
+don't keep me waiting=อย่าให้รอนาน
+bandage=ผ้าพันแผล
+first aid kit=ชุดปฐมพยาบาล
+medkit=กล่องยา
+buff=บัฟ
+debuff=ดีบัฟ
+nerf=โดนเนิร์ฟ
+meta=เมต้า
+aoe=สกิลวงกว้าง
+dps=ตัวทำดาเมจ
+support=ซัพพอร์ต
+jungler=คนเดินป่า
+gank=รุมแกงค์
+push lane=ดันเลน
+backdoor=ลอบตีป้อม
+respawn time=เวลาเกิดใหม่
+hitbox=ฮิตบ็อกซ์
+headshot=ยิงหัว
+one shot=ตีทีเดียวตาย
+low health=เลือดน้อย
+full health=เลือดเต็ม
+stun=สตัน
+knockback=กระเด็น
+freeze=แช่แข็ง
+burn=ติดไฟ
+poisoned=ติดพิษ
+invisible=ล่องหน
+invincible=อมตะ
+speed boost=บัฟความเร็ว
+double jump=กระโดดสองครั้ง
+dash=พุ่ง
+parry=ปัดป้อง
+counter=สวนกลับ
+ultimate=อัลติ
+passive=สกิลติดตัว
+skill tree=ผังสกิล
+stats=ค่าสถานะ
+attack power=พลังโจมตี
+defense=พลังป้องกัน
+stamina=สตามินา
+loot=ของดรอป
+grind=ฟาร์มวนๆ
+gacha=กาชา
+pity=การันตี
+reroll=สุ่มใหม่
+skip=ข้าม
+tutorial=สอนเล่น
+checkpoint=เช็คพอยต์
+save point=จุดเซฟ
+game over=เกมโอเวอร์
+victory=ชัยชนะ
+defeat=พ่ายแพ้
+mvp=เอ็มวีพี
+leaderboard=ตารางอันดับ
+private server=เซิร์ฟส่วนตัว
+public server=เซิร์ฟสาธารณะ
+server hop=ย้ายเซิร์ฟ
+game pass=เกมพาส
+robux=โรบัค
+guard team=ทีมผู้คุม
+prisoner=นักโทษ
+criminal=อาชญากร
+jail=ห้องขัง
+keycard=คีย์การ์ด
+handcuffs=กุญแจมือ
+taser=ปืนช็อต
+arrest=จับกุม
+escape the prison=แหกคุก
+don't arrest me=อย่าจับฉัน
+open the cell=เปิดห้องขังหน่อย
+i'm innocent=ฉันไม่ได้ทำผิด
+drop your weapon=วางอาวุธ
+hands up=ยกมือขึ้น
+]]
+
+local WORDS = {}
+local CATEGORIES = {}
+for line in RAW_WORDS:gmatch("[^\r\n]+") do
+    local header = line:match("^#(.+)$")
+    if header then table.insert(CATEGORIES, { title = header, lines = {} }) end
+    local en, th = line:match("^%s*(.-)%s*=%s*(.-)%s*$")
+    if en then
+        table.insert(WORDS, { en, th })
+        table.insert(CATEGORIES[#CATEGORIES].lines, en .. " = " .. th)
+    end
+end
+
+-- ประโยคเกมที่ประกอบจาก แบบประโยค x ชื่อของ
+local NOUNS = "sword=ดาบ;potion=ยา;coin=เหรียญ;gem=เพชรพลอย;key=กุญแจ;chest=หีบ;gun=ปืน;ammo=กระสุน;armor=เกราะ;shield=โล่;bow=ธนู;bomb=ระเบิด;food=อาหาร;water=น้ำ;map=แผนที่;skin=สกิน;pet=สัตว์เลี้ยง;car=รถ;house=บ้าน;rare item=ของแรร์;weapon=อาวุธ;wood=ไม้;stone=หิน;iron=เหล็ก;gold=ทอง;diamond=เพชร;fruit=ผลไม้;fish=ปลา;meat=เนื้อ;egg=ไข่;seed=เมล็ด;rope=เชือก;torch=คบเพลิง;ticket=ตั๋ว;box=กล่อง;medicine=ยารักษา;helmet=หมวกเกราะ;ring=แหวน;hammer=ค้อน;axe=ขวาน;pickaxe=อีเต้อ;fishing rod=เบ็ดตกปลา;backpack=เป้"
+local PATTERNS = "where is the {e}={t}อยู่ไหน;i need the {e}=ฉันต้องการ{t};do you have the {e}=มี{t}ไหม;i have the {e}=ฉันมี{t};i don't have the {e}=ฉันไม่มี{t};give me the {e}=ขอ{t}หน่อย;here is the {e}=นี่{t}ของนาย;let's find the {e}=ไปหา{t}กัน;i found the {e}=เจอ{t}แล้ว;i want to buy the {e}=อยากซื้อ{t};selling {e}=ขาย{t};buying {e}=รับซื้อ{t};trade the {e}=แลก{t};keep the {e}=เก็บ{t}ไว้;drop the {e}=วาง{t}ลง;get the {e}=ไปเอา{t}มา;use the {e}=ใช้{t};don't take the {e}=อย่าเอา{t}ไป;the {e} is here={t}อยู่ตรงนี้;the {e} is up there={t}อยู่ข้างบน;the {e} is down there={t}อยู่ข้างล่าง;i lost the {e}={t}หาย"
+for noun, thai in NOUNS:gmatch("([^=;]+)=([^;]+)") do
+    for en, th in PATTERNS:gmatch("([^=;]+)=([^;]+)") do
+        local e = en:gsub("{e}", noun)
+        local t = th:gsub("{t}", thai)
+        table.insert(WORDS, { e, t })
+    end
+end
+
+-- ประโยคคุยกันที่ประกอบจาก แบบประโยค x กิจกรรม
+local VERBS = "play=เล่น;eat=กินข้าว;go home=กลับบ้าน;sleep=นอน;trade=แลกของ;fight=สู้;go hunting=ล่ามอน;go fishing=ตกปลา;go mining=ขุดแร่;farm money=ฟาร์มเงิน;swim=ว่ายน้ำ;run=วิ่ง;rest=พัก;explore=สำรวจแมพ;build a house=สร้างบ้าน;do the quest=ทำเควส;level up=เก็บเวล;buy things=ซื้อของ;sell things=ขายของ;find treasure=หาสมบัติ;fight the boss=ตีบอส;watch a movie=ดูหนัง;listen to music=ฟังเพลง;study=อ่านหนังสือ;join the party=เข้าปาร์ตี้"
+local TALK = "let's {e}=ไป{t}กัน;do you want to {e}=อยาก{t}ไหม;i want to {e}=ฉันอยาก{t};i don't want to {e}=ฉันไม่อยาก{t};can you {e}=นาย{t}ได้ไหม;i can {e}=ฉัน{t}ได้;i can't {e}=ฉัน{t}ไม่ได้;don't {e}=อย่า{t};i'm going to {e}=ฉันจะไป{t};are you going to {e}=นายจะไป{t}ไหม;when will we {e}=เราจะ{t}กันเมื่อไหร่;don't {e} yet=อย่าเพิ่ง{t};hurry up and {e}=รีบ{t}เร็ว;i have to {e}=ฉันต้อง{t};you should {e}=นายควร{t};come {e} with me=มา{t}ด้วยกันสิ;who wants to {e}=ใครอยาก{t}บ้าง;i like to {e}=ฉันชอบ{t};let's not {e}=ไม่{t}ดีกว่า;teach me how to {e}=สอน{t}หน่อย"
+for verb, thai in VERBS:gmatch("([^=;]+)=([^;]+)") do
+    for en, th in TALK:gmatch("([^=;]+)=([^;]+)") do
+        local e = en:gsub("{e}", verb)
+        local t = th:gsub("{t}", thai)
+        table.insert(WORDS, { e, t })
+    end
+end
+
+-- ชื่อของในเกม (คำนำหน้า x ของ) และประโยคกิจกรรมชุดใหม่
+local ITEMS = "sword=ดาบ;axe=ขวาน;bow=ธนู;shield=โล่;armor=เกราะ;helmet=หมวกเกราะ;boots=รองเท้า;gloves=ถุงมือ;ring=แหวน;necklace=สร้อย;staff=คทา;wand=ไม้กายสิทธิ์;dagger=มีดสั้น;spear=หอก;hammer=ค้อน;gun=ปืน;arrow=ลูกธนู;potion=ยา;gem=อัญมณี;crystal=คริสตัล;key=กุญแจ;chest=หีบ;egg=ไข่;pet=สัตว์เลี้ยง;mount=สัตว์ขี่;car=รถ;house=บ้าน;cape=ผ้าคลุม;mask=หน้ากาก;crown=มงกุฎ;backpack=เป้"
+local MODS = "fire=ไฟ;ice=น้ำแข็ง;water=น้ำ;thunder=สายฟ้า;wind=ลม;earth=ดิน;light=แสง;dark=ความมืด;poison=พิษ;golden=ทอง;silver=เงิน;iron=เหล็ก;wooden=ไม้;stone=หิน;diamond=เพชร;crystal=คริสตัล;legendary=ตำนาน;epic=ระดับเอพิค;rare=แรร์;common=ธรรมดา;mythic=ระดับมิธิค;ancient=โบราณ;magic=เวทมนตร์;dragon=มังกร;demon=ปีศาจ;angel=เทวดา;shadow=เงา;broken=พัง;new=อันใหม่;upgraded=อัปแล้ว"
+for item, itemThai in ITEMS:gmatch("([^=;]+)=([^;]+)") do
+    for mod, modThai in MODS:gmatch("([^=;]+)=([^;]+)") do
+        if item ~= mod then
+            table.insert(WORDS, { mod .. " " .. item, itemThai .. modThai })
+        end
+    end
+end
+
+local VERBS2 = "go to the shop=ไปร้านค้า;go to the base=กลับฐาน;go to the boss room=ไปห้องบอส;open the chest=เปิดหีบ;open the door=เปิดประตู;pick up items=เก็บของ;drop items=ทิ้งของ;upgrade weapons=อัปอาวุธ;craft items=คราฟต์ของ;use a skill=ใช้สกิล;heal=ฮีล;revive friends=ชุบเพื่อน;reload=เปลี่ยนกระสุน;hide=ซ่อนตัว;run away=หนี;defend the base=กันฐาน;attack the base=บุกฐาน;push the tower=ตีป้อม;collect coins=เก็บเหรียญ;spin the gacha=สุ่มกาชา;change servers=ย้ายเซิร์ฟ;change teams=ย้ายทีม;make a team=ตั้งทีม;leave the game=ออกเกม;play one more round=เล่นอีกตา;play ranked=ลงแรงค์;duel=ดวลกัน;race=แข่งความเร็ว;escape=หนีออกไป;drive a car=ขับรถ;fly a helicopter=ขับเฮลิคอปเตอร์;buy a skin=ซื้อสกิน;sell pets=ขายสัตว์เลี้ยง;hatch eggs=ฟักไข่;plant crops=ปลูกผัก;harvest crops=เก็บผลผลิต;cook food=ทำอาหาร;take screenshots=แคปรูป;talk on voice chat=คุยไมค์;add friends=แอดเพื่อน"
+local TALK2 = TALK .. ";i'm waiting to {e}=ฉันรอ{t}อยู่;let me {e} first=ขอ{t}ก่อน;are you still going to {e}=นายยังจะ{t}อยู่ไหม;i'm about to {e}=ฉันกำลังจะ{t};why don't you {e}=ทำไมไม่{t}"
+for verb, thai in VERBS2:gmatch("([^=;]+)=([^;]+)") do
+    for en, th in TALK2:gmatch("([^=;]+)=([^;]+)") do
+        local e = en:gsub("{e}", verb)
+        local t = th:gsub("{t}", thai)
+        table.insert(WORDS, { e, t })
+    end
+end
+
+local MIN_SCORE = 0.4   -- ต่ำกว่านี้ถือว่าไม่เจอ
+local MAX_RESULTS = 5
+
+-- วรรณยุกต์และเครื่องหมายที่คนมักพิมพ์ตกหรือพิมพ์เกิน
+local MARKS = { "่", "้", "๊", "๋", "็", "์" }
+
+local function normalize(s)
+    s = string.lower(s)
+    for _, mark in ipairs(MARKS) do
+        s = s:gsub(mark, "")
+    end
+    -- ลากเสียง 3 ตัวขึ้นไปเหลือตัวเดียว เช่น มากกกก -> มาก
+    local out, last, count = {}, nil, 0
+    local function flush()
+        if last then table.insert(out, string.rep(last, count >= 3 and 1 or count)) end
+    end
+    for c in s:gmatch(utf8.charpattern) do
+        if c == last then
+            count += 1
+        else
+            flush()
+            last, count = c, 1
+        end
+    end
+    flush()
+    s = table.concat(out):gsub("%s+", " ")
+    return (s:gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- แยกเป็นตัวอักษร UTF-8 เพื่อให้ภาษาไทยนับถูก
+local function chars(s)
+    local out = {}
+    for c in s:gmatch(utf8.charpattern) do
+        table.insert(out, c)
+    end
+    return out
+end
+
+local function levenshtein(a, b)
+    local prev = {}
+    for j = 0, #b do prev[j] = j end
+    for i = 1, #a do
+        local cur = { [0] = i }
+        for j = 1, #b do
+            local cost = a[i] == b[j] and 0 or 1
+            cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+        end
+        prev = cur
+    end
+    return prev[#b]
+end
+
+-- เตรียมข้อมูลไว้ครั้งเดียว จะได้ไม่กระตุกตอนพิมพ์
+local INDEX = {}
+for _, pair in ipairs(WORDS) do
+    for side = 1, 2 do
+        local word = normalize(pair[side])
+        table.insert(INDEX, {
+            word = word, list = chars(word), from = pair[side], to = pair[3 - side],
+            thai = word:find("[\128-\255]") ~= nil,
+        })
+    end
+end
+
+local function similarity(query, q, entry)
+    local word, w = entry.word, entry.list
+    if query == word then return 1 end
+    local short, long = math.min(#q, #w), math.max(#q, #w)
+    local score = 0
+    -- ความยาวต่างกันมากไม่มีทางถึงเกณฑ์ ข้ามการคำนวณ
+    local shared = 0
+    if short / long >= MIN_SCORE then
+        local left = {}
+        for _, c in ipairs(q) do left[c] = (left[c] or 0) + 1 end
+        for _, c in ipairs(w) do
+            if (left[c] or 0) > 0 then
+                left[c] -= 1
+                shared += 1
+            end
+        end
+    end
+    if shared / long >= MIN_SCORE then
+        score = 1 - levenshtein(q, w) / long
+    end
+    if #q >= 2 and word:find(query, 1, true) then
+        score = math.max(score, 0.6 + 0.35 * (#q / #w))
+    end
+    local inside
+    if entry.thai then
+        inside = #w >= 3 and query:find(word, 1, true)
+    else
+        inside = #w >= 2 and (" " .. query .. " "):find(" " .. word .. " ", 1, true)
+    end
+    if inside then
+        score = math.max(score, 0.45 + 0.4 * (#w / #q))
+    end
+    return score
+end
+
+local function search(text)
+    local query = normalize(text)
+    local results = {}
+    if query == "" then return results end
+    local q = chars(query)
+
+    for i, entry in ipairs(INDEX) do
+        if i % 1500 == 0 then task.wait() end
+        local score = similarity(query, q, entry)
+        if score >= MIN_SCORE then
+            table.insert(results, { from = entry.from, to = entry.to, score = score })
+        end
+    end
+
+    table.sort(results, function(a, b) return a.score > b.score end)
+    return results
+end
+
+-- ต่อคำ: ตัดข้อความเป็นคำที่ยาวที่สุดที่มีในตาราง แล้วเอาคำแปลมาต่อกัน
+local TO_EN, TO_TH = {}, {}
+for _, pair in ipairs(WORDS) do
+    local en, th = normalize(pair[1]), normalize(pair[2])
+    TO_TH[en] = TO_TH[en] or pair[2]
+    TO_EN[th] = TO_EN[th] or pair[1]
+end
+
+-- คำลงท้ายที่ไม่ต้องแปล
+for _, p in ipairs({ "อะ", "อ่ะ", "ครับ", "คับ", "ค่ะ", "คะ", "จ้า", "นะ", "วะ", "อ่า", "เลย" }) do
+    TO_EN[normalize(p)] = TO_EN[normalize(p)] or ""
+end
+
+local function isLetter(c)
+    return c ~= nil and c:match("^[%a']$") ~= nil
+end
+
+local function compose(text)
+    local list = chars(normalize(text))
+    local fromThai = text:find("\224[\184\185]") ~= nil
+    local map = fromThai and TO_EN or TO_TH
+    local parts, unknown = {}, ""
+    local function flush()
+        local u = normalize(unknown)
+        if u ~= "" then table.insert(parts, "[" .. u .. "]") end
+        unknown = ""
+    end
+
+    local i = 1
+    while i <= #list do
+        local found, stop
+        for j = #list, i, -1 do
+            local piece = table.concat(list, "", i, j)
+            local cutsWord = not fromThai
+                and (isLetter(list[i - 1]) or isLetter(list[j + 1]))
+            if map[piece] and not cutsWord then
+                found, stop = map[piece], j
+                break
+            end
+        end
+        if found then
+            flush()
+            -- "นายทำไร" ไม่ให้ได้ you ซ้ำสองรอบ
+            if parts[#parts] == "you" and (found:find("^what are you") or found:find("^where are you")) then
+                table.remove(parts)
+            end
+            if found ~= "" then table.insert(parts, found) end
+            i = stop + 1
+        else
+            unknown ..= list[i]
+            i += 1
+        end
+    end
+    flush()
+    return table.concat(parts, " ")
+end
+
+local Tab = Window:Tab({ Title = "แปลภาษา" })
+local Section = Tab:Section({ Title = "ค้นหาคำแปล" })
+local PLACEHOLDER = "พิมพ์คำไทยหรืออังกฤษ"
+local current, buttons = {}, {}
+local status, sentence
+local composed = ""
+
+local function copyText(text)
+    local copy = setclipboard or toclipboard
+    if copy and pcall(copy, text) then
+        status:Set("คัดลอกแล้ว: " .. text)
+    else
+        status:Set("ตัวรันนี้คัดลอกไม่ได้: " .. text)
+    end
+end
+
+local latest = 0
+
+local function refresh(text)
+    latest += 1
+    local mine = latest
+    local found = search(text)
+    if mine ~= latest then return end -- มีการพิมพ์ใหม่แล้ว ทิ้งผลเก่า
+    current = found
+    composed = compose(text)
+    sentence:Set("ต่อคำ: " .. (composed == "" and "-" or composed))
+    for i = 1, MAX_RESULTS do
+        local r = current[i]
+        buttons[i]:SetTitle(r and (r.from .. " → " .. r.to) or "-")
+    end
+    if normalize(text) == "" then
+        status:Set("รอพิมพ์คำ...")
+    elseif #current == 0 then
+        status:Set("ไม่พบคำที่ใกล้เคียง")
+    else
+        status:Set("กดคำที่ต้องการเพื่อคัดลอกคำแปล")
+    end
+end
+
+Section:Input({ Placeholder = PLACEHOLDER, Callback = refresh })
+status = Section:Label({ Title = "รอพิมพ์คำ..." })
+
+for i = 1, MAX_RESULTS do
+    buttons[i] = Section:Button({
+        Title = "-",
+        Callback = function()
+            local r = current[i]
+            if not r then return end
+            copyText(r.to)
+        end,
+    })
+end
+
+local Combine = Tab:Section({ Title = "รวมคำเป็นประโยค" })
+sentence = Combine:Label({ Title = "ต่อคำ: -" })
+Combine:Button({
+    Title = "คัดลอกประโยค",
+    Callback = function()
+        if composed ~= "" then copyText(composed) end
+    end,
+})
+
+-- ค้นสดทุกครั้งที่พิมพ์ (library ไม่มี event นี้ เลยต้องหา TextBox เอง)
+for _, obj in ipairs(Window._gui:GetDescendants()) do
+    if obj:IsA("TextBox") and obj.PlaceholderText == PLACEHOLDER then
+        obj:GetPropertyChangedSignal("Text"):Connect(function()
+            local typed = obj.Text
+            task.delay(0.25, function()
+                if obj.Text == typed then refresh(typed) end
+            end)
+        end)
+    end
+end
+
+local Library = Window:Tab({ Title = "ห้องสมุดคำสิงห์" })
+Library:Section({ Title = "คลังคำ" }):Label({ Title = "ทั้งหมด " .. #WORDS .. " รายการ" })
+Library:Section({ Title = "ประโยคเกมแบบผสม" }):Label({
+    Title = "พิมพ์แบบประโยคคู่กับชื่อของได้ เช่น ดาบอยู่ไหน, ขอยาหน่อย, ขายเพชร, กุญแจอยู่ข้างบน\n\n" .. NOUNS:gsub(";", "\n"),
+})
+Library:Section({ Title = "ประโยคคุยกันแบบผสม" }):Label({
+    Title = "เช่น ไปตกปลากัน, อยากดูหนังไหม, สอนตีบอสหน่อย\n\nกิจกรรมที่ใช้ได้:\n" .. VERBS:gsub(";", "\n"),
+})
+Library:Section({ Title = "ชื่อของในเกม" }):Label({
+    Title = "พิมพ์ผสมได้ เช่น ดาบไฟ, กุญแจทอง, เกราะมังกร",
+})
+for _, category in ipairs(CATEGORIES) do
+    local box = Library:Section({ Title = category.title .. " (" .. #category.lines .. ")" })
+    box:Label({ Title = table.concat(category.lines, "\n") })
+end
