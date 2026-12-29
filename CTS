@@ -30,7 +30,7 @@ local SPEED_K = 3.57    -- from getPosatTime: shell speed is multiplied by 3.57
 
 local Config = {
     -- ESP
-    Enemy = false, Weak = false, Aim = false, Debug = false, Names = false, Dist = false,
+    Enemy = false, Weak = false, Aim = false, Drop = false, Debug = false, Names = false, Dist = false,
     Weakpoint = { Ammo = true, Fuel = true, Engine = true, Crew = true, Gun = true, Radiator = true },
     Tolerance = 15,                    -- +-% band that turns green into yellow
     ManualPen = 200, ManualRico = 70,  -- fallback when Penetration/RicochetAngle cannot be read from the game
@@ -38,7 +38,7 @@ local Config = {
     Silent = false,   ShowFovAP = false, ShowLineAP = false, FovAP = 150,
     SilentHE = false, ShowFovHE = false, ShowLineHE = false, FovHE = 150,
     -- Vision
-    NoFog = false, NoGreen = false,
+    NoFog = false,
 }
 
 local function guiParent()
@@ -397,7 +397,81 @@ local function gameCircle()
     end
 end
 
--- ===== "+" crosshair (War Thunder Mobile style), sits inside the game's own circle =====
+-- ===== shell ballistics (same formulas the game's fireGun passes to Trajectory.Trajectory) =====
+-- speed   = ShellSpeed * workspace.shellspeedmult * qtune.shellspeed
+-- gravity = BulletGravity * workspace.Gravity / 35 * qtune.gravity
+-- shell   = shooterVelocity (HullNode SyncVel / linear velocity) + dir*speed*3.57, then (0,-g,0)*t^2/2
+local function ownShellParams(shellName)
+    for _, c in ipairs(ownChassisList()) do
+        local gun, gs = c:FindFirstChild("Gun"), c:FindFirstChild("GunStr")
+        local gm = gun and gs and gun:FindFirstChild(gs.Value)
+        local cfg = gm and gm:FindFirstChild("Config")
+        local shells = cfg and cfg:FindFirstChild("Shells")
+        local sh = shells and shells:FindFirstChild(shellName)
+        local sp, bg = sh and sh:FindFirstChild("ShellSpeed"), sh and sh:FindFirstChild("BulletGravity")
+        if sp and bg then
+            local qt = type(GS.qtune) == "table" and GS.qtune or nil
+            local speed = sp.Value * (workspace:GetAttribute("shellspeedmult") or 1) * (qt and qt.shellspeed or 1)
+            local grav = bg.Value * workspace.Gravity / 35 * (qt and qt.gravity or 1)
+            return speed, grav
+        end
+    end
+end
+local function ownVelocity()
+    for _, c in ipairs(ownChassisList()) do
+        local hn = c:FindFirstChild("HullNode")
+        if hn then
+            local v = hn:GetAttribute("SyncVel") or hn.AssemblyLinearVelocity
+            if typeof(v) == "Vector3" then return v end
+        end
+    end
+    return Vector3.new(0, 0, 0)
+end
+
+-- first thing the shell touches along its arc (own tank, sim copies, projectiles, invisible helpers ignored)
+local function simulateDrop(O, d, speed, V, g)
+    local skip = { Camera }
+    for _, n in ipairs({ "VehiclesSim", "Projectiles" }) do
+        local f = workspace:FindFirstChild(n)
+        if f then skip[#skip + 1] = f end
+    end
+    for _, c in ipairs(ownChassisList()) do skip[#skip + 1] = c end
+    if LocalPlayer.Character then skip[#skip + 1] = LocalPlayer.Character end
+    local p = RaycastParams.new()
+    p.FilterType = Enum.RaycastFilterType.Exclude
+    p.FilterDescendantsInstances = skip
+
+    local s = speed * SPEED_K
+    local function posAt(t) return O + d * s * t + V * t + Vector3.new(0, -0.5 * g * t * t, 0) end
+    local t0, prev = 0, O
+    for i = 1, 160 do
+        local dt = (i <= 40) and 0.05 or 0.1
+        local t1 = t0 + dt
+        local nxt = posAt(t1)
+        local seg = nxt - prev
+        local hit = workspace:Raycast(prev, seg, p)
+        local tries = 0
+        while hit and tries < 6 do
+            local inst = hit.Instance
+            if inst:IsA("BasePart") and inst.ClassName ~= "Terrain" and inst.Transparency >= 1 and not inst.CanCollide then
+                skip[#skip + 1] = inst -- invisible helper (smoke / weather), not a real obstacle
+                p.FilterDescendantsInstances = skip
+                hit = workspace:Raycast(prev, seg, p)
+                tries += 1
+            else
+                break
+            end
+        end
+        if hit then
+            local frac = (hit.Position - prev).Magnitude / math.max(seg.Magnitude, 1e-6)
+            return hit, t0 + dt * frac
+        end
+        prev, t0 = nxt, t1
+    end
+    return nil
+end
+
+-- ===== "+" crosshair + drop circle =====
 local WHITE = Color3.new(1, 1, 1)
 local AIM_COLORS = { -- deep colours, readable in daylight
     red = Color3.fromRGB(215, 10, 10), yellow = Color3.fromRGB(255, 185, 0), green = Color3.fromRGB(0, 140, 40),
@@ -406,6 +480,18 @@ local aimState = "white"
 
 local aimGui = Instance.new("ScreenGui")
 aimGui.Name, aimGui.IgnoreGuiInset, aimGui.ResetOnSpawn, aimGui.DisplayOrder, aimGui.Parent = "LarbAim", true, false, 50, Root
+
+-- drop circle: same look/size as the game's circle, but sitting where the shell really lands
+local dropRing = Instance.new("Frame")
+dropRing.AnchorPoint, dropRing.BackgroundTransparency, dropRing.BorderSizePixel, dropRing.Visible = Vector2.new(0.5, 0.5), 1, 0, false
+dropRing.Size = UDim2.fromOffset(30, 30)
+dropRing.Parent = aimGui
+Instance.new("UICorner", dropRing).CornerRadius = UDim.new(1, 0)
+do
+    local rs = Instance.new("UIStroke", dropRing)
+    rs.Thickness, rs.Color, rs.Transparency = 1.5, WHITE, 0.1
+end
+
 local cross = Instance.new("Frame")
 cross.AnchorPoint, cross.BackgroundTransparency, cross.Size, cross.Visible = Vector2.new(0.5, 0.5), 1, UDim2.fromOffset(26, 26), false
 cross.Parent = aimGui
@@ -421,8 +507,42 @@ for i = 1, 2 do
     bars[i] = b
 end
 
--- 30 Hz: what does the bore line hit? (enemy vehicles only, so walls/trees never hide the result)
+-- 20 Hz: where does the shell land, and would it go through the armour there?
+local dropPos, dropState = nil, "white"
+local function updateDrop()
+    dropPos, dropState = nil, "white"
+    if not Config.Drop then return end
+    local mount = gunMount()
+    if not mount then return why("drop: GunMount not found (not in a vehicle?)") end
+    local shell = currentShell()
+    if shell.name == "ATGM" then return why("drop: ATGM is guided, no drop circle") end
+    local speed, grav = ownShellParams(shell.name)
+    if not speed then return why("drop: shell config not found for " .. shell.name) end
+
+    local V = ownVelocity()
+    local O, d = mount.Position, mount.CFrame.LookVector
+    local hit, th = simulateDrop(O, d, speed, V, grav)
+    if not hit then return why("drop: the shell never lands (sky)") end
+    dropPos = hit.Position
+
+    local vehicle
+    for v in pairs(tracked) do if hit.Instance:IsDescendantOf(v) then vehicle = v; break end end
+    if vehicle then
+        local vd = d * speed * SPEED_K + V + Vector3.new(0, -grav * th, 0) -- velocity at impact
+        if vd.Magnitude > 1e-3 then
+            vd = vd.Unit
+            local res = tracePen(hit.Position - vd * 3, vd, vehicle, shell)
+            if res then dropState = res.state end
+        end
+    end
+    why(("drop: %dm lands on %s [%s] %s"):format(
+        math.floor((hit.Position - O).Magnitude * STUD_MM / 1000 + 0.5),
+        vehicle and "ENEMY" or "world", hit.Instance.Name, dropState))
+end
+
+-- 30 Hz: straight bore-line check (used when the drop circle is OFF)
 local function updateAim()
+    if Config.Drop then return end -- the drop circle drives the + colour instead
     aimState = "white"
     if not Config.Aim then return why("") end
     local mount = gunMount()
@@ -452,33 +572,57 @@ local function updateAim()
     why(("aim: %dm %s [%s]"):format(meters, res.state, res.part.Name))
 end
 
--- every frame, after the camera moved: stick the "+" onto the game's circle
+-- every frame, after the camera moved
 local function placeCross()
-    if not Config.Aim then cross.Visible = false; return end
     local att = gameCircle()
-    local world
-    if att then
-        world = att.WorldPosition
-    else
-        local mount = gunMount()
-        if not mount then cross.Visible = false; return end
-        world = mount.Position + mount.CFrame.LookVector * 500
-    end
-    local v, onScreen = Camera:WorldToViewportPoint(world)
-    if not onScreen or v.Z <= 0 then cross.Visible = false; return end
-
     local d = 30 -- circle diameter in px, read from the game's own frame
     if att then
         local bb = att:FindFirstChildOfClass("BillboardGui")
         local fr = bb and bb:FindFirstChildOfClass("Frame")
         if fr and fr.AbsoluteSize.X > 0 then d = fr.AbsoluteSize.X end
     end
+
+    -- drop circle
+    local dropScreen
+    if Config.Drop and dropPos then
+        local v, on = Camera:WorldToViewportPoint(dropPos)
+        if on and v.Z > 0 then dropScreen = Vector2.new(v.X, v.Y) end
+    end
+    if dropScreen then
+        dropRing.Position = UDim2.fromOffset(dropScreen.X, dropScreen.Y)
+        dropRing.Size = UDim2.fromOffset(d, d)
+        dropRing.Visible = true
+    else
+        dropRing.Visible = false
+    end
+
+    -- "+" : inside the drop circle when it is on, otherwise inside the game's own circle
+    if not Config.Aim then cross.Visible = false; return end
+    local pos2
+    if Config.Drop then
+        pos2 = dropScreen
+    else
+        local world
+        if att then
+            world = att.WorldPosition
+        else
+            local mount = gunMount()
+            if mount then world = mount.Position + mount.CFrame.LookVector * 500 end
+        end
+        if world then
+            local v, on = Camera:WorldToViewportPoint(world)
+            if on and v.Z > 0 then pos2 = Vector2.new(v.X, v.Y) end
+        end
+    end
+    if not pos2 then cross.Visible = false; return end
+
     local L = math.clamp(d * 0.7, 12, 40)
     cross.Size = UDim2.fromOffset(L, L)
-    cross.Position = UDim2.fromOffset(v.X, v.Y)
+    cross.Position = UDim2.fromOffset(pos2.X, pos2.Y)
     cross.Visible = true
 
-    local c = AIM_COLORS[aimState] or WHITE
+    local state = Config.Drop and dropState or aimState
+    local c = AIM_COLORS[state] or WHITE
     for _, b in ipairs(bars) do b.BackgroundColor3 = c end
 end
 RunService:BindToRenderStep("LarbCross", Enum.RenderPriority.Last.Value, placeCross)
@@ -794,131 +938,17 @@ local function setNoFog(on)
     if on then applyFog() else restoreFog() end
 end
 
--- ===== VISION: greenery removal (trees / grass / bushes) =====
--- Visual only: matching parts get Transparency = 1 (collisions untouched) and the original value
--- is stored so toggling off restores them. Terrain grass is turned off via Terrain.Decoration.
--- A part matches when its own name or one of its 3 nearest parents contains one of these words
--- (names are split on CamelCase and non-letters, so "Fire" never matches "fir").
-local GREEN = {}
-for _, w in ipairs({
-    "tree", "trees", "pine", "pines", "spruce", "fir", "birch", "oak", "palm", "sapling", "conifer",
-    "bush", "bushes", "shrub", "shrubs", "hedge", "fern", "ferns", "brush", "weed", "weeds", "vine", "vines",
-    "grass", "leaf", "leaves", "foliage", "branch", "branches", "flower", "flowers",
-}) do GREEN[w] = true end
-
-local SKIP_TOP = { Vehicles = true, VehiclesSim = true, Projectiles = true, Camera = true, Drones = true, Terrain = true }
-local hidden = {} -- part -> original Transparency
-local greenConn, greenToken = nil, 0
-
-local function nameHit(name)
-    local s = name:gsub("(%l)(%u)", "%1 %2")
-    for w in s:lower():gmatch("%a+") do
-        if GREEN[w] then return true end
-    end
-    return false
-end
-local function isGreenery(inst)
-    local cur, depth = inst, 0
-    while cur and cur ~= workspace and depth <= 3 do
-        if nameHit(cur.Name) then return true end
-        cur = cur.Parent
-        depth += 1
-    end
-    return false
-end
-local function skipTop(inst)
-    local top = inst
-    while top.Parent and top.Parent ~= workspace do top = top.Parent end
-    if SKIP_TOP[top.Name] then return true end
-    return Players:FindFirstChild(top.Name) ~= nil -- player characters
-end
-local function hideIfGreen(d)
-    if not Config.NoGreen or hidden[d] then return end
-    if not d:IsA("BasePart") or d.ClassName == "Terrain" then return end
-    if skipTop(d) or not isGreenery(d) then return end
-    hidden[d] = d.Transparency
-    d.Transparency = 1
-end
-
-local terrainDecoOrig
-local function terrainDeco(hide)
-    local T = workspace:FindFirstChildOfClass("Terrain")
-    if not T then return end
-    if hide then
-        if terrainDecoOrig == nil then
-            local v
-            if gethiddenproperty then
-                local ok, r = pcall(gethiddenproperty, T, "Decoration")
-                if ok then v = r end
-            end
-            if v == nil then
-                local ok, r = pcall(function() return T.Decoration end)
-                if ok then v = r end
-            end
-            if v == nil then v = true end
-            terrainDecoOrig = v
-        end
-        local done = sethiddenproperty and pcall(sethiddenproperty, T, "Decoration", false)
-        if not done then pcall(function() T.Decoration = false end) end
-    elseif terrainDecoOrig ~= nil then
-        local done = sethiddenproperty and pcall(sethiddenproperty, T, "Decoration", terrainDecoOrig)
-        if not done then pcall(function() T.Decoration = terrainDecoOrig end) end
-        terrainDecoOrig = nil
-    end
-end
-
-local function scanGreen() -- chunked so a big map never freezes the game
-    greenToken += 1
-    local token = greenToken
-    task.spawn(function()
-        local list = workspace:GetDescendants()
-        for i, d in ipairs(list) do
-            if token ~= greenToken or not Config.NoGreen then return end
-            hideIfGreen(d)
-            if i % 2500 == 0 then task.wait() end
-        end
-    end)
-end
-local function enforceGreen() -- 1 Hz: the game's LOD code may flip Transparency back
-    for part in pairs(hidden) do
-        if part.Parent then
-            if part.Transparency ~= 1 then part.Transparency = 1 end
-        else
-            hidden[part] = nil
-        end
-    end
-end
-local function restoreGreen()
-    for part, orig in pairs(hidden) do
-        if part.Parent then pcall(function() part.Transparency = orig end) end
-    end
-    hidden = {}
-end
-local function setNoGreen(on)
-    Config.NoGreen = on
-    if on then
-        terrainDeco(true)
-        scanGreen()
-        if not greenConn then greenConn = workspace.DescendantAdded:Connect(hideIfGreen) end
-    else
-        greenToken += 1
-        if greenConn then greenConn:Disconnect(); greenConn = nil end
-        restoreGreen()
-        terrainDeco(false)
-    end
-end
-
 -- ===== loops =====
-local acc = { rec = 0, lab = 0, aim = 0, sil = 0, fog = 0, grn = 0 }
+local acc = { rec = 0, lab = 0, aim = 0, drop = 0, sil = 0, fog = 0 }
 conns[#conns + 1] = RunService.Heartbeat:Connect(function(dt)
     Camera = workspace.CurrentCamera
-    acc.rec += dt; acc.lab += dt; acc.aim += dt; acc.sil += dt; acc.fog += dt; acc.grn += dt
+    acc.rec += dt; acc.lab += dt; acc.aim += dt; acc.drop += dt; acc.sil += dt; acc.fog += dt
     if acc.rec >= 0.5 then acc.rec = 0; reconcile() end
     if acc.lab >= 0.1 then acc.lab = 0; updateLabels() end
     if acc.aim >= 1 / 30 then acc.aim = 0; updateAim() end
+    if acc.drop >= 1 / 20 then acc.drop = 0; updateDrop() end
     if acc.sil >= 1 / 15 then acc.sil = 0; updateSilent() end
     if acc.fog >= 0.25 then acc.fog = 0; if Config.NoFog then pcall(applyFog) end end
-    if acc.grn >= 1 then acc.grn = 0; if Config.NoGreen then enforceGreen() end end
 end)
 
 genv.__LARB_ESP = { Destroy = function()
@@ -927,7 +957,6 @@ genv.__LARB_ESP = { Destroy = function()
     pcall(function() RunService:UnbindFromRenderStep("LarbCombat") end)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     pcall(function() Config.NoFog = false; restoreFog() end)
-    pcall(function() Config.NoGreen = false; greenToken += 1; if greenConn then greenConn:Disconnect() end; restoreGreen(); terrainDeco(false) end)
     for _, e in pairs(tracked) do destroyEntry(e) end
     Root:Destroy()
 end }
@@ -983,6 +1012,7 @@ addToggle(esp, "  ลูกเรือ (ชมพู)", true, bindWeak("Crew"))
 addToggle(esp, "  ปืน/ท้ายลำกล้อง (ขาว)", true, bindWeak("Gun"))
 addToggle(esp, "  หม้อน้ำ (น้ำเงิน)", true, bindWeak("Radiator"))
 addToggle(esp, "เป้า + ในวงกลม (ขาว=ไม่โดนเกราะ แดง=ไม่เข้า เหลือง=อาจเข้า เขียว=เข้า)", false, bind("Aim"))
+addToggle(esp, "วงกลมย้อยตามกระสุน (เป้า + จะไปอยู่ในวงนี้ บอกสีตามจุดตก)", false, set("Drop"))
 addSlider(esp, "ช่วงสีเหลือง (±%)", 5, 40, Config.Tolerance, function(v) Config.Tolerance = v end)
 addSlider(esp, "Penetration สำรอง (mm)", 20, 1000, Config.ManualPen, function(v) Config.ManualPen = v end)
 addSlider(esp, "Ricochet Angle สำรอง (°)", 40, 90, Config.ManualRico, function(v) Config.ManualRico = v end)
@@ -996,7 +1026,6 @@ addToggle(esp, "แสดงระยะผู้เล่น", false, bind("Dis
 local vision = newTab("การมองเห็น")
 addSection(vision, "การมองเห็น")
 addToggle(vision, "ลบหมอก", false, guard(setNoFog))
-addToggle(vision, "ลบสีเขียว", false, guard(setNoGreen))
 
 if not UI_OK then -- menu failed: run the ESP features so something works (Silent Aim stays off)
     Config.Enemy, Config.Weak, Config.Aim, Config.Names, Config.Dist = true, true, true, true, true
