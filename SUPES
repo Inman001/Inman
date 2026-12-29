@@ -1,4 +1,4 @@
---[[
+?--[[
     Larb-HUB  |  Combat / ESP / Player
     UI      : LarbUI (Window:Tab / Tab:Section / Section:Toggle|Slider|Dropdown|Button|Label)
     Target  : the dumped game (client side only; no server code was in the dump)
@@ -46,6 +46,8 @@ local S = {
     killTrack = true,
     laserLimbs = false,
     reachUnlock = false,
+    stormMul = 1, beamFree = false,
+    grudgeAll = true, grudge = {},
 }
 
 local running = true
@@ -105,6 +107,9 @@ local LaserMod   = safeRequire({ "Gameplay", "Combat", "LaserEyes" })
 local LimbSys    = safeRequire({ "Gameplay", "Character", "LimbSystem" })
 local GQ         = safeRequire({ "Utility", "Presentation", "GraphicsQuality" })
 local Settings   = safeRequire({ "Data", "SettingsHandler" })
+local StormMove  = safeRequire({ "Gameplay", "Movement", "Stormfront" })
+local StormBeam  = safeRequire({ "Gameplay", "Combat", "StormBeam" })
+local BombMove   = safeRequire({ "Gameplay", "Movement", "BombSite" })
 
 local Target = nil -- { model, part } of the current aim target, refreshed every frame
 
@@ -202,10 +207,21 @@ H.tp = hook(Teleport, "Range", function(old, c)
     return r
 end)
 
+-- Storm (Stormfront): flight top speed; the beam's stamina drain
+H.storm = hook(StormMove, "Top", function(old, ...)
+    local r = old(...)
+    if type(r) == "number" then return r * S.stormMul end
+    return r
+end)
+H.beam = hook(StormBeam, "Drain", function(old, ...) if S.beamFree then return 0 end return old(...) end)
+-- Bomb Site: its own cooldown function (Noir and Landmass already read the dev flags above)
+H.bomb = hook(BombMove, "Cooldown", function(old, ...) if S.noCd then return 0 end return old(...) end)
+
 -- power names for the ESP
 local POWER_NAMES = {
     Teleport = "Jumper", Translucent = "Transparent", Silk = "Spider", ATrain = "The Train",
     Telekinesis = "Telekinesis", GoldenBoy = "Golden Boy", SoldierBoy = "Soldier Man", Homelander = "The Patriot",
+    CaptainMan = "Captain Man", BombSite = "Bomb Site", Stormfront = "Storm", Noir = "Noir",
 }
 local function powerOf(m)
     if not (Powers and Powers.Of) then return nil end
@@ -704,11 +720,11 @@ local function newCharEsp(adornee)
     return { gui = gui, adornee = adornee, nameL = nameL, barBg = barBg, fill = fill, hpL = hpL, pvpL = pvpL }
 end
 
-local function drawChar(m, k, camPos, cfg, isKiller)
+local function drawChar(m, k, camPos, cfg, isKiller, grudge)
     local hrp = m:FindFirstChild("HumanoidRootPart") or bodyPart(m)
     if not hrp then return end
     local dist = (hrp.Position - camPos).Magnitude
-    if dist > (isKiller and math.huge or cfg.dist) then return end
+    if dist > ((isKiller or grudge) and math.huge or cfg.dist) then return end
     local hum = m:FindFirstChildOfClass("Humanoid")
     local o = esp[m]
     if o and o.adornee ~= hrp then dropEsp(m) o = nil end
@@ -721,7 +737,7 @@ local function drawChar(m, k, camPos, cfg, isKiller)
     local drop = math.clamp(hum and (hum.HipHeight + hrp.Size.Y / 2) or 3, 2.5, 6)
     o.gui.StudsOffset = Vector3.new(0, -drop, 0)
 
-    o.nameL.Visible = cfg.name or isKiller
+    o.nameL.Visible = cfg.name or isKiller or grudge
     local label = ("%s  %d ม."):format(m.Name, math.floor(dist))
     if S.showPower and cfg == S.espPl then
         local pw = powerOf(m)
@@ -739,19 +755,19 @@ local function drawChar(m, k, camPos, cfg, isKiller)
     local mx = (hum and hum.MaxHealth > 0) and hum.MaxHealth or 100
     local f = math.clamp(hp / mx, 0, 1)
     local hc = healthColor(f)
-    o.barBg.Visible = showHp and cfg.bar
+    o.barBg.Visible = showHp and (cfg.bar or grudge)
     o.fill.Size = UDim2.fromScale(f, 1)
     o.fill.BackgroundColor3 = hc
-    o.hpL.Visible = showHp and cfg.num
+    o.hpL.Visible = showHp and (cfg.num or grudge)
     o.hpL.Text = ("%d/%d"):format(math.ceil(hp), math.floor(mx))
     o.hpL.TextColor3 = hc
 
     local off = pvpOff(m)
-    o.pvpL.Visible = cfg.pvp
+    o.pvpL.Visible = cfg.pvp or grudge
     o.pvpL.Text = off and "PvP ปิด" or "PvP เปิด"
     o.pvpL.TextColor3 = off and PVP_OFF or PVP_ON
 
-    setChams(o, m, isKiller and KILL_COLOR or color, S.espChams or isKiller)
+    setChams(o, m, isKiller and KILL_COLOR or color, S.espChams or isKiller or grudge)
 end
 
 local ITEMS = {
@@ -781,22 +797,26 @@ local function refreshEsp()
     local cam = workspace.CurrentCamera
     if killerMark and (os.clock() >= killerMark.untilT or not S.killTrack) then killerMark = nil end
     local mark = killerMark
-    if (S.espOn or mark) and cam then
+    local grudgeOn = not S.grudgeAll
+    if (S.espOn or mark or grudgeOn) and cam then
         local camPos = cam.CFrame.Position
         for _, m in ipairs(characters()) do
             if m:IsA("Model") and m ~= LP.Character then
                 local k = classify(m)
                 if k then
-                    local cfg = Players:FindFirstChild(m.Name) and S.espPl or S.espNpc
+                    local isPlayer = Players:FindFirstChild(m.Name) ~= nil
+                    local cfg = isPlayer and S.espPl or S.espNpc
                     local isKiller = mark ~= nil and m.Name == mark.name
                     if isKiller and not alive(m, false) then
                         killerMark, mark, isKiller = nil, nil, false -- the killer died: the mark ends
                     end
-                    local on = isKiller
-                    if not on and S.espOn then
+                    -- grudge list: with "all" switched off only the ticked players are drawn, and drawn in full
+                    local grudge = isPlayer and grudgeOn and S.grudge[m.Name] == true
+                    local on = isKiller or grudge
+                    if not on and S.espOn and not (isPlayer and grudgeOn) then
                         if k == "Police" then on = S.espPolice else on = cfg.show end
                     end
-                    if on and alive(m, false) then drawChar(m, k, camPos, cfg, isKiller) end
+                    if on and alive(m, false) then drawChar(m, k, camPos, cfg, isKiller, grudge) end
                 end
             end
         end
@@ -1052,11 +1072,12 @@ local function unload()
     running = false
     for _, k in ipairs({ "aimbot", "silent", "trigger", "hitbox", "espOn", "infStamina",
         "autoPick", "noCd", "infPower", "godFlag", "noDrain", "heartGuard", "infCloak", "keepCloak",
-        "showPower", "autoBandage", "killTrack", "laserLimbs", "reachUnlock" }) do
+        "showPower", "autoBandage", "killTrack", "laserLimbs", "reachUnlock", "beamFree" }) do
         S[k] = false
     end
     S.recoil, S.spread = 100, 100
-    S.flyMul, S.speedMul, S.tpMul = 1, 1, 1
+    S.grudgeAll = true
+    S.flyMul, S.speedMul, S.tpMul, S.stormMul = 1, 1, 1, 1
     pcall(applySuperSpeed)
     pcall(function() RunService:UnbindFromRenderStep("LarbHubStep") end)
     for _, c in ipairs(conns) do c:Disconnect() end
@@ -1146,6 +1167,125 @@ local function groupSection(title, cfg, withPvp)
     end
 end
 groupSection("ผู้เล่น", S.espPl, true)
+
+-- เด็กขี้แค้น: ONE dropdown with ticks (like the aim target picker) listing the players in the server.
+-- "ทั้งหมด" ticked  = everyone, drawn by the normal ESP settings.
+-- "ทั้งหมด" cleared = only the ticked players, drawn in full (name, health, PvP, highlight).
+local ALL_NAME = "ทั้งหมด"
+local GRUDGE_HELP = "ติกคนไหน = แสดง ESP คนนั้นเต็ม (ชื่อ เลือด PvP ไฮไลท์) | เอาติก 'ทั้งหมด' ออก = เคลียร์ แล้วเลือกเฉพาะคนที่แค้น | ติก 'ทั้งหมด' = แสดงทุกคนตามตั้งค่าปกติ"
+local sGrudge = Esp:Section({ Title = "เด็กขี้แค้น" })
+sGrudge:Label({ Title = GRUDGE_HELP })
+
+-- the library cannot refresh or remove a dropdown, so find the group frame and rebuild the dropdown ourselves
+local grudgeGroup
+do
+    local root = guiParent():FindFirstChild("CCUI")
+    if root then
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Text == GRUDGE_HELP then
+                grudgeGroup = d.Parent
+                break
+            end
+        end
+    end
+end
+
+local function playerTitle(pl)
+    if pl.DisplayName ~= pl.Name then return pl.DisplayName .. " (@" .. pl.Name .. ")" end
+    return pl.Name
+end
+
+local grudgeDrop, grudgeHolder, grudgeLabels = nil, nil, {}
+local grudgeSyncing, grudgePending, grudgeBuilt = false, false, false
+
+-- list = what is ticked now. Tapping "ทั้งหมด" ticks everyone / clears everyone; tapping a player updates that
+-- player, and "ทั้งหมด" follows (ticked only while every player is ticked).
+local function onGrudgePick(list)
+    if grudgeSyncing then return end
+    local cur = {}
+    for _, v in ipairs(list) do cur[v] = true end
+    local allNow = cur[ALL_NAME] == true
+    local newSet = {}
+    if allNow ~= S.grudgeAll then
+        S.grudgeAll = allNow
+        for _, name in pairs(grudgeLabels) do newSet[name] = allNow end
+    else
+        local every = true
+        for lb, name in pairs(grudgeLabels) do
+            newSet[name] = cur[lb] == true
+            if not newSet[name] then every = false end
+        end
+        S.grudgeAll = every
+    end
+    S.grudge = newSet
+    local show = {}
+    if S.grudgeAll then show[#show + 1] = ALL_NAME end
+    for lb, name in pairs(grudgeLabels) do
+        if S.grudge[name] then show[#show + 1] = lb end
+    end
+    grudgeSyncing = true
+    grudgeDrop:Set(show)
+    grudgeSyncing = false
+end
+
+local function buildGrudge()
+    if grudgeBuilt and not grudgeGroup then return end -- cannot rebuild without the group frame
+    grudgeBuilt = true
+    if grudgeHolder then
+        grudgeHolder:Destroy()
+        grudgeHolder = nil
+    end
+    local others = {}
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= LP then others[#others + 1] = pl end
+    end
+    table.sort(others, function(a, b) return a.Name:lower() < b.Name:lower() end)
+
+    -- ticks survive a rebuild; newcomers follow "ทั้งหมด" (ticked while it is on, clear while it is off)
+    local newSet, every = {}, true
+    for _, pl in ipairs(others) do
+        local on = S.grudge[pl.Name]
+        if on == nil then on = S.grudgeAll end
+        newSet[pl.Name] = on
+        if not on then every = false end
+    end
+    S.grudge, S.grudgeAll = newSet, every
+
+    local values, picked = { ALL_NAME }, {}
+    grudgeLabels = {}
+    if S.grudgeAll then picked[#picked + 1] = ALL_NAME end
+    for _, pl in ipairs(others) do
+        local lb = playerTitle(pl)
+        values[#values + 1] = lb
+        grudgeLabels[lb] = pl.Name
+        if S.grudge[pl.Name] then picked[#picked + 1] = lb end
+    end
+
+    local before = {}
+    if grudgeGroup then
+        for _, c in ipairs(grudgeGroup:GetChildren()) do before[c] = true end
+    end
+    grudgeDrop = sGrudge:Dropdown({ Title = "เลือกคนที่แค้น", Values = values, Multi = true,
+        Default = picked, Callback = onGrudgePick })
+    if grudgeGroup then
+        for _, c in ipairs(grudgeGroup:GetChildren()) do
+            if not before[c] then grudgeHolder = c break end
+        end
+    end
+end
+
+local function scheduleGrudge()
+    if grudgePending then return end
+    grudgePending = true
+    task.delay(0.6, function() -- coalesce a burst of joins/leaves; PlayerRemoving fires before the player is gone
+        grudgePending = false
+        if running then pcall(buildGrudge) end
+    end)
+end
+
+buildGrudge()
+track(Players.PlayerAdded:Connect(scheduleGrudge))
+track(Players.PlayerRemoving:Connect(scheduleGrudge))
 groupSection("NPC", S.espNpc, false)
 
 local sWorld = Esp:Section({ Title = "ของในแมพ" })
@@ -1220,11 +1360,23 @@ local sTp = Supes:Section({ Title = "วาร์ป" })
 sTp:Slider({ Title = "ระยะวาร์ป", Min = 100, Max = 500, Step = 25, Default = 100, Suffix = "%",
     Callback = function(v) S.tpMul = v / 100 end })
 
+local sStorm = Supes:Section({ Title = "พายุ (Storm) - พลังใหม่" })
+sStorm:Slider({ Title = "ความเร็วบิน", Min = 50, Max = 500, Step = 10, Default = 100, Suffix = "%",
+    Callback = function(v) S.stormMul = v / 100 end })
+sStorm:Toggle({ Title = "ลำแสงพายุไม่กินสเตมินา", Default = false, Callback = function(v) S.beamFree = v end })
+
+local sNew = Supes:Section({ Title = "พลังใหม่อื่นๆ" })
+sNew:Label({ Title = "ไม่มีคูลดาวน์ (ด้านบน) ใช้กับ Bomb Site และ Noir ด้วย | สเตมินาพลังไม่ลดใช้กับ Landmass ได้" })
+sNew:Label({ Title = "Captain Man เป็นพลังสำหรับผู้ทดสอบเท่านั้น สคริปต์นี้ไม่ได้ปลดล็อกพลัง" })
+
 local sInfo = Supes:Section({ Title = "ข้อมูล" })
 sInfo:Toggle({ Title = "แสดงพลังของผู้เล่น (ใน ESP)", Default = false, Callback = function(v) S.showPower = v end })
 sInfo:Label({ Title = ("สถานะ hook  แฟลก:%s  บิน:%s  วิ่งเร็ว:%s  ล่องหน:%s  วาร์ป:%s"):format(
     okTxt(H.flagCd and H.flagInf and H.flagGod), okTxt(H.fly),
     okTxt(H.drain and ClientSS and ClientSS.Cut), okTxt(H.cloak), okTxt(H.tp)) })
+
+sInfo:Label({ Title = ("สถานะ hook พลังใหม่  พายุ:%s  ลำแสงพายุ:%s  Bomb Site:%s"):format(
+    okTxt(H.storm), okTxt(H.beam), okTxt(H.bomb)) })
 
 -- 5) ตั้งค่า (ระบบตั้งค่าของเกม)
 local Cfg = Window:Tab({ Title = "ตั้งค่า" })
